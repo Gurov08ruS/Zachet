@@ -151,6 +151,7 @@ namespace Zachet.Menu
             if (home) home.SetActive(false);
             if (heroes) heroes.SetActive(false);
             if (settingsPage) settingsPage.SetActive(false);
+            if (view.graphics) view.graphics.SetActive(false);
             if (heroPreview) { Destroy(heroPreview); heroPreview = null; }
         }
 
@@ -216,6 +217,7 @@ namespace Zachet.Menu
             view.masterSlider.SetValueWithoutNotify(draft.master);
             view.effectsSlider.SetValueWithoutNotify(draft.effects);
             view.ambienceSlider.SetValueWithoutNotify(draft.ambience);
+            view.renderScaleSlider.SetValueWithoutNotify(draft.renderScale * 100);
             RefreshSettingLabels();
         }
 
@@ -227,8 +229,38 @@ namespace Zachet.Menu
             view.resolutionValue.text = $"{draft.width} x {draft.height}";
             view.displayModeValue.text = draft.fullscreen ? "Полный экран" : "Оконный";
             view.qualityValue.text = QualityName(draft.quality);
+            view.renderScaleValue.text = Mathf.RoundToInt(draft.renderScale * 100) + "%";
+            view.shadowsValue.text = new[] { "Выключены", "Низкие", "Средние", "Высокие" }[draft.shadows];
+            view.shadowDistanceValue.text = new[] { "Близко", "Средне", "Далеко", "Очень далеко" }[draft.shadowDistance];
+            view.texturesValue.text = new[] { "Низкие", "Средние", "Высокие" }[draft.textures];
+            view.filteringValue.text = new[] { "Выкл.", "По текстуре", "Принудительно" }[draft.filtering];
+            view.antialiasingValue.text = new[] { "Выкл.", "MSAA 2x", "MSAA 4x", "MSAA 8x" }[draft.antialiasing];
+            view.lodValue.text = new[] { "Низкая", "Средняя", "Высокая" }[draft.lod];
+            view.vsyncValue.text = draft.vsync ? "Вкл." : "Выкл.";
         }
 
+        public void OpenGraphics() { if (draft == null) return; settingsPage.SetActive(false); view.graphics.SetActive(true); }
+        public void CloseGraphics() { view.graphics.SetActive(false); settingsPage.SetActive(true); Focus(settingsFocus); }
+        public void SetRenderScale(float value) { if (draft == null) return; draft.renderScale = Mathf.Clamp(value / 100f, .75f, 1f); RefreshSettingLabels(); }
+        public void ChangeShadows(int d) { if (draft == null) return; draft.shadows = (draft.shadows + d + 4) % 4; RefreshSettingLabels(); }
+        public void ChangeShadowDistance(int d) { if (draft == null) return; draft.shadowDistance = (draft.shadowDistance + d + 4) % 4; RefreshSettingLabels(); }
+        public void ChangeTextures(int d) { if (draft == null) return; draft.textures = (draft.textures + d + 3) % 3; RefreshSettingLabels(); }
+        public void ChangeFiltering(int d) { if (draft == null) return; draft.filtering = (draft.filtering + d + 3) % 3; RefreshSettingLabels(); }
+        public void ChangeAntialiasing(int d) { if (draft == null) return; draft.antialiasing = (draft.antialiasing + d + 4) % 4; RefreshSettingLabels(); }
+        public void ChangeLod(int d) { if (draft == null) return; draft.lod = (draft.lod + d + 3) % 3; RefreshSettingLabels(); }
+        public void ToggleVsync() { if (draft == null) return; draft.vsync = !draft.vsync; RefreshSettingLabels(); }
+        public void PreviousShadows() => ChangeShadows(-1);
+        public void NextShadows() => ChangeShadows(1);
+        public void PreviousShadowDistance() => ChangeShadowDistance(-1);
+        public void NextShadowDistance() => ChangeShadowDistance(1);
+        public void PreviousTextures() => ChangeTextures(-1);
+        public void NextTextures() => ChangeTextures(1);
+        public void PreviousFiltering() => ChangeFiltering(-1);
+        public void NextFiltering() => ChangeFiltering(1);
+        public void PreviousAntialiasing() => ChangeAntialiasing(-1);
+        public void NextAntialiasing() => ChangeAntialiasing(1);
+        public void PreviousLod() => ChangeLod(-1);
+        public void NextLod() => ChangeLod(1);
         public void SetMaster(float value) { if (draft == null) return; draft.master = value; PreviewAudio(); }
         public void SetEffects(float value) { if (draft == null) return; draft.effects = value; PreviewAudio(); }
         public void SetAmbience(float value) { if (draft == null) return; draft.ambience = value; PreviewAudio(); }

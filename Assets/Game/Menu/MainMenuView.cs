@@ -37,6 +37,11 @@ namespace Zachet.Menu
         public TMP_Text resolutionValue;
         public TMP_Text displayModeValue;
         public TMP_Text qualityValue;
+        [Header("Advanced graphics")]
+        public GameObject graphics;
+        public Slider renderScaleSlider;
+        public TMP_Text renderScaleValue;
+        public TMP_Text shadowsValue, shadowDistanceValue, texturesValue, filteringValue, antialiasingValue, lodValue, vsyncValue;
         [Header("Persistent dialog")]
         public GameObject modal;
         public TMP_Text dialogTitle;

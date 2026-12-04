@@ -311,6 +311,55 @@ namespace Zachet.Menu.Editor
             Button(page,"По умолчанию",322,683,250,55,controller.ResetSettings);
             Button(page,"Применить",610,683,265,55,controller.ApplySettings);
             page.gameObject.SetActive(false);
+            BuildGraphics(root);
+            Button(page, "Расширенная графика", 260, 610, 400, 55, controller.OpenGraphics, 21);
+        }
+
+        // Explicit one-time migration: only adds the new controls to the existing authored scene.
+        [MenuItem("Zachet/Add advanced graphics settings")]
+        public static void AddAdvancedGraphics()
+        {
+            var scene = LoadSceneForAuthoring();
+            var view = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<MainMenuView>(true)).Single();
+            if (view.graphics) return;
+            var author = new MenuSceneAuthoring { view = view, controller = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<MainMenuController>(true)).Single() };
+            author.body = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontPath + "Interface.asset");
+            author.panel = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "StonePanel.png");
+            author.normal = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "ButtonNormal.png");
+            author.hover = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "ButtonHover.png");
+            author.pressed = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "ButtonPressed.png");
+            author.disabled = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "ButtonDisabled.png");
+            author.compactNormal = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "ControlNormal.png");
+            author.compactHover = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "ControlHover.png");
+            author.compactPressed = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "ControlPressed.png");
+            var hint = view.settings.GetComponentsInChildren<TMP_Text>(true).FirstOrDefault(t => t.text.StartsWith("Изменения экрана"));
+            if (hint) hint.gameObject.SetActive(false);
+            author.Button((RectTransform)view.settings.transform, "Расширенная графика", 260, 610, 400, 55, author.controller.OpenGraphics, 21);
+            author.BuildGraphics((RectTransform)view.settings.transform.parent);
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+        }
+
+        void BuildGraphics(RectTransform root)
+        {
+            var page = Panel(root, "Advanced graphics", 920, 770);
+            view.graphics = page.gameObject;
+            Label(page, "РАСШИРЕННАЯ ГРАФИКА", 40, 20, 840, 42, 30, Gold, TextAlignmentOptions.Center);
+            view.renderScaleSlider = VolumeRow(page, "Масштаб рендера", 76, 100, controller.SetRenderScale, out view.renderScaleValue);
+            view.renderScaleSlider.minValue = 75; view.renderScaleSlider.maxValue = 100;
+            view.renderScaleSlider.wholeNumbers = true; view.renderScaleSlider.SetValueWithoutNotify(100);
+            view.renderScaleValue.text = "100%";
+            Label(page, "Апскейл: FSR 1 (при поддержке видеокарты)", 45, 122, 830, 25, 16, Muted, TextAlignmentOptions.Center);
+            view.shadowsValue = CycleRow(page, "Тени", 155, "Средние", controller.PreviousShadows, controller.NextShadows);
+            view.shadowDistanceValue = CycleRow(page, "Дальность теней", 220, "Далеко", controller.PreviousShadowDistance, controller.NextShadowDistance);
+            view.texturesValue = CycleRow(page, "Текстуры", 285, "Высокие", controller.PreviousTextures, controller.NextTextures);
+            view.filteringValue = CycleRow(page, "Анизотропная фильтрация", 350, "Принудительно", controller.PreviousFiltering, controller.NextFiltering);
+            view.antialiasingValue = CycleRow(page, "Сглаживание", 415, "MSAA 2x", controller.PreviousAntialiasing, controller.NextAntialiasing);
+            view.lodValue = CycleRow(page, "Детализация объектов", 480, "Высокая", controller.PreviousLod, controller.NextLod);
+            view.vsyncValue = CycleRow(page, "Вертикальная синхронизация", 545, "Вкл.", controller.ToggleVsync, controller.ToggleVsync);
+            Label(page, "Изменения применяются на странице настроек.", 45, 610, 830, 28, 17, Muted, TextAlignmentOptions.Center);
+            Button(page, "Назад", 260, 675, 400, 55, controller.CloseGraphics);
+            page.gameObject.SetActive(false);
         }
 
         Slider VolumeRow(RectTransform parent,string name,float y,float value,UnityAction<float> action,out TMP_Text number)
