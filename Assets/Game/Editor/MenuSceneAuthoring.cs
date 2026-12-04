@@ -113,6 +113,28 @@ namespace Zachet.Menu.Editor
             AssetDatabase.SaveAssets();
         }
 
+        // Explicit visual migration. Never called by Setup or a build.
+        [MenuItem("Zachet/Apply fantasy menu art")]
+        public static void ApplyFantasyMenuArt()
+        {
+            var scene = LoadSceneForAuthoring();
+            var view = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<MainMenuView>(true)).Single();
+            SaveSprite("StonePanel", MenuArt.Frame(false));
+            SaveSprite("ButtonNormal", MenuArt.Frame(true));
+            SaveSprite("ButtonHover", MenuArt.Frame(true, 1));
+            SaveSprite("ButtonPressed", MenuArt.Frame(true, 2));
+            SaveSprite("ButtonDisabled", MenuArt.Frame(true, 3));
+            SaveSprite("ControlNormal", MenuArt.SmallButton(0));
+            SaveSprite("ControlHover", MenuArt.SmallButton(1));
+            SaveSprite("ControlPressed", MenuArt.SmallButton(2));
+            foreach (var rect in view.GetComponentsInChildren<RectTransform>(true))
+                if (rect.name == "Upper stone border" || rect.name == "Lower stone border")
+                    rect.gameObject.SetActive(false);
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+            AssetDatabase.SaveAssets();
+        }
+
         void CreateAssets()
         {
             Directory.CreateDirectory(ArtPath);
@@ -200,12 +222,6 @@ namespace Zachet.Menu.Editor
             var veil = Image(content,"Landscape veil",0,0,1050,900,Color.white,shade);
             veil.rectTransform.anchorMin = Vector2.zero; veil.rectTransform.anchorMax = new Vector2(.76f,1);
             veil.rectTransform.offsetMin = veil.rectTransform.offsetMax = Vector2.zero;
-            // Permanent stone borders frame the world, like the classic RTS menu.
-            var upper = Image(content,"Upper stone border",0,0,1600,24,Color.white,panel).rectTransform;
-            upper.anchorMax = new Vector2(1,1); upper.sizeDelta = new Vector2(0,24);
-            var lower = Image(content,"Lower stone border",0,0,1600,24,Color.white,panel).rectTransform;
-            lower.anchorMin = Vector2.zero; lower.anchorMax = new Vector2(1,0); lower.pivot = Vector2.zero;
-            lower.anchoredPosition = Vector2.zero; lower.sizeDelta = new Vector2(0,24);
             Label(content,"",46,35,1000,30,16,Muted);
             var footer = Rect(content,"Footer",46,0,900,40);
             footer.anchorMin = footer.anchorMax = Vector2.zero; footer.anchoredPosition = new Vector2(46,66);

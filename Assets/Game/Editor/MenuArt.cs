@@ -9,83 +9,43 @@ namespace Zachet.Menu
         {
             int width = button ? 384 : 256, height = button ? 96 : 256;
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
-            texture.name = button ? "Forged crimson button " + state : "Carved stone panel";
+            texture.name = button ? "Crimson button " + state : "Dark leather panel";
             for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++)
             {
-                int edge = Mathf.Min(Mathf.Min(x, width - 1 - x), Mathf.Min(y, height - 1 - y));
-                float grain = Mathf.PerlinNoise(x * .24f, y * .24f) * .045f;
-                float veins = Mathf.PerlinNoise(x * .038f + 18, y * .071f) * .055f;
-                bool upper = y > height / 2;
-                float light = upper ? 1.3f : .52f;
-                if (x < 20) light = 1.1f;
-                if (x > width - 20) light = .55f;
-                if (state == 2) light = 1.65f - light;
-                Color bronze = new Color(.52f, .37f, .16f) * light;
-                Color stone = new Color(.17f + veins, .18f + veins, .19f + veins);
+                float radius = button ? 12 : 18;
+                float dx = Mathf.Max(Mathf.Abs(x + .5f - width * .5f) - (width * .5f - radius), 0);
+                float dy = Mathf.Max(Mathf.Abs(y + .5f - height * .5f) - (height * .5f - radius), 0);
+                float distance = radius - Mathf.Sqrt(dx * dx + dy * dy);
+                float edge = Mathf.Min(distance, Mathf.Min(Mathf.Min(x + .5f, width - x - .5f), Mathf.Min(y + .5f, height - y - .5f)));
+                float grain = (Mathf.PerlinNoise(x * .12f, y * .12f) - .5f) * .025f;
+                float vertical = (float)y / height;
                 Color c;
-                if (edge < 2) c = new Color(.018f,.015f,.012f);
-                else if (edge < 5) c = stone * light;
-                else if (edge < 8) c = new Color(.06f,.055f,.045f);
-                else if (edge < 13) c = bronze;
-                else if (edge < 15) c = new Color(.82f,.64f,.30f) * (upper ? 1 : .6f);
-                else if (edge < 18) c = new Color(.035f,.023f,.015f);
-                else if (edge < 21) c = bronze * .68f;
-                else if (button)
+                if (button)
                 {
-                    float shading = .70f + .3f * y / height;
-                    c = new Color(.23f + veins, .044f + grain, .029f + grain) * shading;
-                    if (Mathf.Sin(x * .045f + Mathf.Sin(y * .1f)) > .96f) c *= .8f;
-                    if (state == 1) c *= 1.5f;
-                    if (state == 2) c *= .55f;
-                    if (state == 3) c = Color.Lerp(c, new Color(.08f,.08f,.08f), .8f);
+                    float glow = state == 1 ? 1.3f : state == 2 ? .72f : state == 3 ? .45f : 1f;
+                    c = new Color(.27f + vertical * .15f + grain, .045f + vertical * .025f, .025f + vertical * .02f) * glow;
+                    if (edge < 1.5f) c = new Color(.10f,.055f,.025f);
+                    else if (edge < 4f) c = Color.Lerp(new Color(.35f,.20f,.075f), new Color(.79f,.58f,.26f), vertical);
+                    else if (edge < 5f) c = new Color(.18f,.08f,.035f);
+                    if (state == 3) c = Color.Lerp(c, new Color(.10f,.09f,.08f), .65f);
                 }
                 else
                 {
-                    c = new Color(.065f + grain, .075f + grain, .080f + grain);
-                    float crack = Mathf.Abs(Mathf.Sin(x * .043f + Mathf.Sin(y * .047f) * 2.8f));
-                    if (crack < .025f) c *= .55f;
+                    c = new Color(.095f + grain, .067f + grain, .052f + grain);
+                    if (edge < 2f) c = new Color(.20f,.14f,.09f);
                 }
-                // Buttons keep a plain surface without decorative borders.
-                if (button && edge < 22)
-                {
-                    float shading = .70f + .3f * Mathf.Clamp(y, 22, height - 23) / height;
-                    c = new Color(.23f + veins, .044f + grain, .029f + grain) * shading;
-                    if (state == 1) c *= 1.5f;
-                    if (state == 2) c *= .55f;
-                    if (state == 3) c = Color.Lerp(c, new Color(.08f,.08f,.08f), .8f);
-                }
-                // Hammered corner bosses and small inset blue gems on panels only.
-                float cx = x < width / 2 ? 15 : width - 16;
-                float cy = y < height / 2 ? 15 : height - 16;
-                float radius = Vector2.Distance(new Vector2(x,y), new Vector2(cx,cy));
-                if (!button && radius < 9) c = radius > 6.5f ? new Color(.64f,.47f,.22f) * light : new Color(.12f,.15f,.16f) * light;
-                if (!button && radius < 3) c = new Color(.22f,.43f,.49f) * (upper ? 1.4f : .7f);
-                c += new Color(grain * .35f, grain * .35f, grain * .35f, 0);
-                c.a = 1;
+                c.a = Mathf.Clamp01(distance + .5f) * (button ? 1f : .96f);
                 texture.SetPixel(x, y, c);
             }
             texture.Apply();
             return Sprite.Create(texture, new Rect(0,0,width,height), new Vector2(.5f,.5f),100,0,
-                SpriteMeshType.FullRect, button ? new Vector4(32,24,32,24) : new Vector4(28,28,28,28));
+                SpriteMeshType.FullRect, button ? new Vector4(16,16,16,16) : new Vector4(22,22,22,22));
         }
 
         public static Sprite SmallButton(int state)
         {
-            var texture = new Texture2D(64,64,TextureFormat.RGBA32,false);
-            for (int y=0;y<64;y++)
-            for (int x=0;x<64;x++)
-            {
-                int edge = Mathf.Min(Mathf.Min(x,63-x),Mathf.Min(y,63-y));
-                float light = y>32 ? 1.4f : .65f;
-                if (state==2) light=2-light;
-                Color color = edge<2 ? new Color(.02f,.02f,.025f) : edge<5 ? new Color(.29f,.30f,.29f)*light :
-                    edge<7 ? new Color(.57f,.43f,.22f)*light : edge<10 ? new Color(.025f,.03f,.035f) :
-                    new Color(.10f,.13f,.15f) * (state==1 ? 1.5f : state==2 ? .6f : 1);
-                texture.SetPixel(x,y,color);
-            }
-            texture.Apply();
-            return Sprite.Create(texture,new Rect(0,0,64,64),new Vector2(.5f,.5f),100,0,SpriteMeshType.FullRect,new Vector4(10,10,10,10));
+            return Frame(true, state);
         }
 
         public static Sprite Crest(int kind)
