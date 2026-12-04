@@ -1,0 +1,25 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 252cee0e41db85696aaf3117f69cd5a6, type: 3}
+  m_Name: ranger
+  m_EditorClassIdentifier: Assembly-CSharp::Zachet.Menu.HeroDefinition
+  id: ranger
+  displayName: "\u0421\u043B\u0435\u0434\u043E\u043F\u044B\u0442"
+  role: "\u0422\u043E\u0447\u043D\u043E\u0441\u0442\u044C \u0438 \u043B\u043E\u0432\u043A\u043E\u0441\u0442\u044C"
+  description: "\u041B\u043E\u0432\u043A\u0438\u0439 \u0431\u043E\u0435\u0446 \u0434\u0430\u043B\u044C\u043D\u0435\u0433\u043E \u0431\u043E\u044F."
+  accent: {r: 0.3, g: 0.5, b: 0.36, a: 1}
+  portrait: {fileID: 0}
+  previewPrefab: {fileID: 0}
+  previewScale: 1
+  previewRotation: {x: 0, y: 0, z: 0}
+  health: 100
+  mana: 70
