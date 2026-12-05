@@ -1,0 +1,14 @@
+{
+  "languages": {
+    "CSharp": {
+      "language_servers": ["roslyn"]
+    }
+  },
+  "lsp": {
+    "roslyn": {
+      "binary": {
+        "arguments": ["--stdio", "--autoLoadProjects"]
+      }
+    }
+  }
+}
