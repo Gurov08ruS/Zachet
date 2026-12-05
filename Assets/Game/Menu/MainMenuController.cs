@@ -69,7 +69,7 @@ namespace Zachet.Menu
             menuAudio.Initialize(catalog);
             menuAudio.SetVolumes(Settings);
             Landscape = view.landscape;
-            Landscape.Initialize(catalog.landscapeShader);
+            Landscape.Initialize(catalog.landscapeShader, catalog.skyboxShader);
             BindHeroData();
             RegenerateLandscape();
             ReturnToMain();
@@ -173,7 +173,7 @@ namespace Zachet.Menu
             var random = new System.Random(seed);
             Landscape.Generate(available[random.Next(available.Count)], seed);
             menuAudio.SetBiome(Landscape.Biome);
-            biomeLabel.text = Landscape.Biome.displayName + "\n" + "Пейзаж " + seed.ToString("X8");
+            biomeLabel.text = Landscape.Biome.displayName + " · " + Landscape.TimeOfDayLabel + "\n" + "Пейзаж " + seed.ToString("X8");
         }
 
         public void OpenSettings()

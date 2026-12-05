@@ -11,6 +11,7 @@ namespace Zachet.Menu
         public Font titleFont;
         public Font fallbackFont;
         public Shader landscapeShader;
+        public Shader skyboxShader;
         [Tooltip("Scene path from Build Settings. Empty: selection only, until gameplay exists.")]
         public string gameplayScene;
         public AudioClip hoverSound;
