@@ -22,6 +22,11 @@ namespace Zachet.Gameplay
         Vector3 focusVelocity;
         float trauma;
         float shakeClock;
+        bool rmbPressed;
+        Vector2 rmbDownPos;
+        bool rmbDragging;
+
+        public bool WasRightDragRelease { get; private set; }
 
         public Vector3 PlanarForward
         {
@@ -65,16 +70,36 @@ namespace Zachet.Gameplay
         void Update()
         {
             EnsureUnlockedCursor();
+            if (Time.timeScale == 0f) return;
 
             var mouse = Mouse.current;
             var kb = Keyboard.current;
             if (mouse == null) return;
 
             bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            WasRightDragRelease = false;
 
-            // Orbit camera while holding Middle Mouse Button or Left Alt + Left/Right drag, keeping cursor unlocked
+            if (mouse.rightButton.wasPressedThisFrame && !overUi)
+            {
+                rmbPressed = true;
+                rmbDownPos = mouse.position.ReadValue();
+                rmbDragging = false;
+            }
+            if (rmbPressed && mouse.rightButton.isPressed)
+            {
+                if (!rmbDragging && Vector2.Distance(mouse.position.ReadValue(), rmbDownPos) > 6f)
+                    rmbDragging = true;
+            }
+            if (mouse.rightButton.wasReleasedThisFrame)
+            {
+                WasRightDragRelease = rmbDragging;
+                rmbPressed = false;
+                rmbDragging = false;
+            }
+
+            // Orbit camera while holding Right Mouse Button (drag), Middle Mouse Button, or Left Alt + LMB
             bool altHeld = kb != null && kb.leftAltKey.isPressed;
-            bool orbiting = mouse.middleButton.isPressed || (altHeld && mouse.leftButton.isPressed);
+            bool orbiting = (rmbPressed && rmbDragging) || mouse.middleButton.isPressed || (altHeld && mouse.leftButton.isPressed);
             if (orbiting)
             {
                 Vector2 delta = mouse.delta.ReadValue();
@@ -95,7 +120,7 @@ namespace Zachet.Gameplay
 
         void LateUpdate()
         {
-            if (!target) return;
+            if (!target || Time.timeScale == 0f) return;
             Vector3 desiredFocus = target.position + lookOffset;
             smoothedFocus = Vector3.SmoothDamp(smoothedFocus, desiredFocus, ref focusVelocity, positionSmoothTime);
             ApplyTransform(smoothedFocus);

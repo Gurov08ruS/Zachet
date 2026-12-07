@@ -41,6 +41,14 @@ namespace Zachet.Gameplay
     }
 
     [Serializable]
+    public struct DamagePopupView
+    {
+        public RectTransform root;
+        public TMP_Text valueLabel;
+        public Image critLightningIcon;
+    }
+
+    [Serializable]
     public struct ShopOfferSlotView
     {
         public GameObject root;
@@ -113,6 +121,13 @@ namespace Zachet.Gameplay
         public InventorySlotView[] inventorySlots;
         public InventorySlotView[] equipmentSlots;
         public TMP_Text[] equipmentSlotLabels;
+
+        [Header("Boss Health Bar & Floating Damage Popups")]
+        public GameObject bossBarPanel;
+        public TMP_Text bossNameLabel;
+        public Image bossHpFill;
+        public TMP_Text bossHpValueLabel;
+        public DamagePopupView[] damagePopups;
 
         [Header("Between-Locations Shop Panel")]
         public GameObject shopPanel;

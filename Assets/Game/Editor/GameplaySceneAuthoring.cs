@@ -44,6 +44,7 @@ namespace Zachet.Menu.Editor
         public static void RebuildGameplayScene()
         {
             EnsureIconSpritesImported();
+            EnsureLichBossPrefab();
             var catalog = AssetDatabase.LoadAssetAtPath<MenuCatalog>(MenuProjectSetup.CatalogPath);
             var bodyFont = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontPath + "Interface.asset");
             var panelSprite = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "StonePanel.png");
@@ -201,6 +202,7 @@ namespace Zachet.Menu.Editor
 
             AuthorLootWindow(root, session, bodyFont, slotBackdrop, slotBorder, ctrlNormal);
             AuthorInventoryWindow(root, session, bodyFont, slotBackdrop, slotBorder);
+            AuthorBossBarAndDamagePopups(root, hud, bodyFont, panelSprite);
             AuthorShop(root, session, bodyFont, ctrlNormal);
 
             EditorSceneManager.SaveScene(scene, GameplayScenePath);
@@ -603,6 +605,148 @@ namespace Zachet.Menu.Editor
             hud.inventoryCloseButton = PlaceShopButton(buttonPrefab, panelRect, "Close Inventory", "Закрыть [B]", BottomRight,
                 new Vector2(-24f, 16f), new Vector2(154f, 40f), font, session.OnInventoryCloseClicked);
             panel.SetActive(false);
+        }
+
+        static void AuthorBossBarAndDamagePopups(RectTransform canvas, GameplayHudView hud, TMP_FontAsset font, Sprite panelSprite)
+        {
+            // Top-center Boss Health Bar
+            var bossPanel = MakePanel(canvas, "Boss Bar Panel", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -72f), new Vector2(540f, 64f), panelSprite);
+            hud.bossBarPanel = bossPanel.gameObject;
+            hud.bossNameLabel = MakeLabel(bossPanel, "Boss Name", "Король-Лич · Этап 1", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -8f), new Vector2(500f, 24f), font, 18f, new Color(0.56f, 0.90f, 1f, 1f), TextAlignmentOptions.Center);
+
+            var bg = MakeImage(bossPanel, "Boss HP BG", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(500f, 22f),
+                null, new Color(0.05f, 0.05f, 0.07f, 0.95f), false);
+            var fillGo = new GameObject("Fill", typeof(RectTransform), typeof(Image));
+            var frt = fillGo.GetComponent<RectTransform>();
+            frt.SetParent(bg.rectTransform, false);
+            frt.anchorMin = Vector2.zero;
+            frt.anchorMax = Vector2.one;
+            frt.offsetMin = new Vector2(2f, 2f);
+            frt.offsetMax = new Vector2(-2f, -2f);
+            hud.bossHpFill = fillGo.GetComponent<Image>();
+            hud.bossHpFill.color = new Color(0.22f, 0.68f, 0.95f, 1f);
+            hud.bossHpFill.type = Image.Type.Filled;
+            hud.bossHpFill.fillMethod = Image.FillMethod.Horizontal;
+            hud.bossHpFill.fillOrigin = 0;
+            hud.bossHpFill.fillAmount = 1f;
+            hud.bossHpFill.raycastTarget = false;
+            hud.bossHpValueLabel = MakeLabel(bg.rectTransform, "Boss HP Text", "1250 / 1250", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(220f, 22f), font, 14.5f, Color.white, TextAlignmentOptions.Center);
+            bossPanel.gameObject.SetActive(false);
+
+            // 24-element pre-authored Damage Popup Pool (behind HUD panels)
+            var poolGo = new GameObject("Damage Popups", typeof(RectTransform));
+            var poolRect = poolGo.GetComponent<RectTransform>();
+            poolRect.SetParent(canvas, false);
+            poolRect.SetAsFirstSibling();
+            poolRect.anchorMin = Vector2.zero;
+            poolRect.anchorMax = Vector2.one;
+            poolRect.offsetMin = poolRect.offsetMax = Vector2.zero;
+
+            var critSprite = AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "crit_lightning.png");
+            hud.damagePopups = new DamagePopupView[24];
+            for (int i = 0; i < 24; i++)
+            {
+                var itemGo = new GameObject("Popup_" + i, typeof(RectTransform));
+                var itemRt = itemGo.GetComponent<RectTransform>();
+                itemRt.SetParent(poolRect, false);
+                itemRt.sizeDelta = new Vector2(180f, 44f);
+
+                var valLbl = MakeLabel(itemRt, "Value", "100", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    new Vector2(-10f, 0f), new Vector2(120f, 42f), font, 28f, new Color(1f, 0.88f, 0.28f, 1f), TextAlignmentOptions.Right);
+                var boltImg = MakeImage(itemRt, "CritLightning", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    new Vector2(68f, 2f), new Vector2(30f, 30f), critSprite, Color.white, false);
+                boltImg.preserveAspect = true;
+                boltImg.enabled = false;
+
+                hud.damagePopups[i] = new DamagePopupView
+                {
+                    root = itemRt,
+                    valueLabel = valLbl,
+                    critLightningIcon = boltImg
+                };
+                itemGo.SetActive(false);
+            }
+        }
+
+        static void EnsureLichBossPrefab()
+        {
+            const string lichFolder = "Assets/Game/Resources/Bosses/Lich";
+            const string fbxPath = lichFolder + "/LichBoss.fbx";
+            const string prefabPath = lichFolder + "/LichBoss.prefab";
+            const string matsFolder = lichFolder + "/Materials";
+            const string texFolder = lichFolder + "/Textures";
+            if (!File.Exists(fbxPath)) return;
+
+            AssetDatabase.ImportAsset(fbxPath, ImportAssetOptions.ForceSynchronousImport);
+            var fbxModel = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            if (!fbxModel) return;
+
+            Directory.CreateDirectory(matsFolder);
+            var urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+
+            Material BuildPartMat(string partName, string texPrefix)
+            {
+                string matPath = $"{matsFolder}/{partName}.mat";
+                var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+                if (!mat)
+                {
+                    mat = new Material(urpLit) { name = partName };
+                    AssetDatabase.CreateAsset(mat, matPath);
+                }
+                var colTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{texFolder}/{texPrefix}_color.png");
+                var normTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{texFolder}/{texPrefix}_normal.png");
+                if (colTex)
+                {
+                    mat.SetTexture("_BaseMap", colTex);
+                    mat.SetTexture("_MainTex", colTex);
+                }
+                if (normTex)
+                {
+                    string normPath = AssetDatabase.GetAssetPath(normTex);
+                    var imp = AssetImporter.GetAtPath(normPath) as TextureImporter;
+                    if (imp && imp.textureType != TextureImporterType.NormalMap)
+                    {
+                        imp.textureType = TextureImporterType.NormalMap;
+                        imp.SaveAndReimport();
+                    }
+                    mat.SetTexture("_BumpMap", normTex);
+                    mat.EnableKeyword("_NORMALMAP");
+                }
+                mat.SetColor("_BaseColor", Color.white);
+                mat.SetColor("_EmissionColor", new Color(0.08f, 0.24f, 0.36f, 1f));
+                mat.EnableKeyword("_EMISSION");
+                EditorUtility.SetDirty(mat);
+                return mat;
+            }
+
+            var baseMat = BuildPartMat("lich_base", "lich_base");
+            var dressMat = BuildPartMat("lich_dress", "lich_dress");
+            var hornMat = BuildPartMat("lich_horns", "lich_horn");
+            var bracerMat = BuildPartMat("lich_bracer", "lich_bracer");
+            var neckMat = BuildPartMat("lich_neck_rock", "lich_neck_rock");
+
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(fbxModel);
+            try
+            {
+                foreach (var mr in instance.GetComponentsInChildren<Renderer>(true))
+                {
+                    string n = mr.gameObject.name.ToLowerInvariant();
+                    if (n.Contains("dress")) mr.sharedMaterial = dressMat;
+                    else if (n.Contains("horn")) mr.sharedMaterial = hornMat;
+                    else if (n.Contains("bracer")) mr.sharedMaterial = bracerMat;
+                    else if (n.Contains("neck")) mr.sharedMaterial = neckMat;
+                    else mr.sharedMaterial = baseMat;
+                }
+                PrefabUtility.SaveAsPrefabAsset(instance, prefabPath);
+                AssetDatabase.SaveAssets();
+            }
+            finally
+            {
+                Object.DestroyImmediate(instance);
+            }
         }
 
         [MenuItem("Zachet/Add shop to gameplay scene")]

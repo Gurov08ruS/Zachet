@@ -18,6 +18,7 @@ namespace Zachet.Gameplay
         public GameplayHudView hud;
 
         public GameplayUnit PlayerHero { get; private set; }
+        public GameplayUnit ActiveBoss { get; private set; }
         public int CurrentStage { get; private set; }
         public ShopMerchantState CurrentMerchant { get; private set; }
         public bool IsShopOpen { get; private set; }
@@ -33,6 +34,19 @@ namespace Zachet.Gameplay
         string lastBiomeName = "";
         Sprite fallbackEnemyPortrait;
         float portalCooldownUntil;
+        float bossPromptCooldownUntil;
+
+        struct ActiveDamagePopup
+        {
+            public bool active;
+            public Vector3 worldOrigin;
+            public float startTime;
+            public float duration;
+            public bool isCrit;
+            public float driftX;
+        }
+        ActiveDamagePopup[] activePopups;
+        int nextPopupIndex;
         string lastCombatLog = "";
         float lastCombatLogUntil;
         bool gateShopPromptedThisStage;
@@ -99,6 +113,15 @@ namespace Zachet.Gameplay
             if (hud && hud.shopPanel) hud.shopPanel.SetActive(false);
             if (hud && hud.lootPanel) hud.lootPanel.SetActive(false);
             if (hud && hud.inventoryPanel) hud.inventoryPanel.SetActive(false);
+            if (hud && hud.bossBarPanel) hud.bossBarPanel.SetActive(false);
+            if (hud && hud.damagePopups != null)
+            {
+                activePopups = new ActiveDamagePopup[hud.damagePopups.Length];
+                for (int i = 0; i < hud.damagePopups.Length; i++)
+                {
+                    if (hud.damagePopups[i].root) hud.damagePopups[i].root.gameObject.SetActive(false);
+                }
+            }
 
             if (!GameplaySaveSystem.SuppressPersistence && GameplaySaveSystem.TryLoad(out var saved))
             {
@@ -316,6 +339,7 @@ namespace Zachet.Gameplay
 
             SpawnTransitionCreeps(rng);
             SpawnTransitionEnemies(rng);
+            SpawnLichBoss();
             portalCooldownUntil = Time.time + 2.5f;
 
             if (hud && hud.stageTitleLabel)
@@ -515,7 +539,7 @@ namespace Zachet.Gameplay
             for (int p = 0; p < packZ.Length; p++)
             {
                 float baseZ = packZ[p];
-                int count = p == packZ.Length - 1 ? 2 : (1 + rng.Next(2));
+                int count = 1 + rng.Next(2);
                 for (int e = 0; e < count; e++)
                 {
                     float offsetZ = baseZ + (e - 0.5f) * 4.5f;
@@ -574,6 +598,68 @@ namespace Zachet.Gameplay
             }
         }
 
+        void SpawnLichBoss()
+        {
+            ActiveBoss = null;
+            Vector3 bossPos = stageLandscape.BossGatePosition - Vector3.forward * 6.5f;
+            bossPos.y = stageLandscape.Height(bossPos.x, bossPos.z);
+
+            var bossObj = new GameObject($"Босс — Король-Лич (Этап {CurrentStage})");
+            bossObj.transform.SetPositionAndRotation(bossPos, Quaternion.Euler(0f, 180f, 0f));
+
+            Transform visualTransform = null;
+            var lichPrefab = Resources.Load<GameObject>("Bosses/Lich/LichBoss");
+            if (lichPrefab)
+            {
+                var model = Instantiate(lichPrefab, bossObj.transform);
+                model.name = "LichBossModel";
+                model.transform.SetLocalPositionAndRotation(new Vector3(0f, 0.35f, 0f), Quaternion.identity);
+                model.transform.localScale = Vector3.one * 2.6f;
+                visualTransform = model.transform;
+            }
+            else
+            {
+                var fallback = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                Destroy(fallback.GetComponent<Collider>());
+                fallback.transform.SetParent(bossObj.transform, false);
+                fallback.transform.localScale = new Vector3(1.8f, 2.4f, 1.8f);
+                fallback.transform.localPosition = new Vector3(0f, 2.4f, 0f);
+                visualTransform = fallback.transform;
+            }
+
+            var unit = bossObj.AddComponent<GameplayUnit>();
+            unit.unitName = "Король-Лич";
+            unit.team = UnitTeam.Enemy;
+            unit.isBoss = true;
+            unit.portrait = fallbackEnemyPortrait;
+            unit.collisionRadius = 1.35f;
+            unit.baseStrength = 26f + CurrentStage * 4f;
+            unit.baseAgility = 14f;
+            unit.baseIntelligence = 36f;
+            unit.baseHealth = 950f + CurrentStage * 300f;
+            unit.baseMana = 400f;
+            unit.baseArmor = 4f + CurrentStage;
+            unit.baseMagicResistancePercent = 25f;
+            unit.baseAttackDamage = 28f + CurrentStage * 4f;
+            unit.baseAttackSpeed = 90f;
+            unit.baseAttackTime = 1.75f;
+            unit.attackRange = 3.6f;
+            unit.goldRewardMin = 120;
+            unit.goldRewardMax = 180;
+            unit.junkDropChance = 1f;
+            unit.InitializeVitals();
+
+            var motor = bossObj.AddComponent<HeroMotor>();
+            motor.baseMoveSpeed = 3.9f;
+
+            var ai = bossObj.AddComponent<LichBossAI>();
+            ai.stageLevel = CurrentStage;
+            ai.visualModel = visualTransform;
+
+            ActiveBoss = unit;
+            spawnedEnemies.Add(bossObj);
+        }
+
         static void TintEnemyRenderers(GameObject visual, Color tint)
         {
             var block = new MaterialPropertyBlock();
@@ -599,6 +685,88 @@ namespace Zachet.Gameplay
             SetCombatLog(
                 $"{src} -> {victim.unitName}: -{finalDmg:0.#} ({CombatRules.FormatDamageType(info.type)})",
                 colorHex);
+            SpawnDamagePopup(victim, finalDmg, info.isCrit);
+        }
+
+        void SpawnDamagePopup(GameplayUnit victim, float finalDmg, bool isCrit)
+        {
+            if (!hud || hud.damagePopups == null || hud.damagePopups.Length == 0 || activePopups == null || !victim)
+                return;
+            int idx = nextPopupIndex % hud.damagePopups.Length;
+            nextPopupIndex++;
+
+            var view = hud.damagePopups[idx];
+            if (!view.root || !view.valueLabel) return;
+
+            float heightOffset = victim.isBoss ? 3.8f : 1.95f;
+            activePopups[idx] = new ActiveDamagePopup
+            {
+                active = true,
+                worldOrigin = victim.transform.position + Vector3.up * heightOffset,
+                startTime = Time.unscaledTime,
+                duration = isCrit ? 1.15f : 0.85f,
+                isCrit = isCrit,
+                driftX = UnityEngine.Random.Range(-22f, 22f)
+            };
+
+            view.valueLabel.text = Mathf.RoundToInt(finalDmg).ToString();
+            view.valueLabel.color = isCrit ? new Color(1f, 0.16f, 0.16f, 1f) : new Color(1f, 0.88f, 0.28f, 1f);
+            view.valueLabel.fontSize = isCrit ? 36f : 26f;
+            if (view.critLightningIcon)
+            {
+                view.critLightningIcon.enabled = isCrit && view.critLightningIcon.sprite != null;
+                view.critLightningIcon.color = Color.white;
+            }
+            view.root.gameObject.SetActive(true);
+        }
+
+        void UpdateDamagePopups()
+        {
+            if (!hud || hud.damagePopups == null || activePopups == null) return;
+            Camera cam = mainCamera ? mainCamera : Camera.main;
+            float now = Time.unscaledTime;
+
+            for (int i = 0; i < activePopups.Length && i < hud.damagePopups.Length; i++)
+            {
+                if (!activePopups[i].active) continue;
+                var view = hud.damagePopups[i];
+                if (!view.root) { activePopups[i].active = false; continue; }
+
+                float t = (now - activePopups[i].startTime) / Mathf.Max(0.1f, activePopups[i].duration);
+                if (t >= 1f || !cam)
+                {
+                    activePopups[i].active = false;
+                    view.root.gameObject.SetActive(false);
+                    continue;
+                }
+
+                Vector3 world = activePopups[i].worldOrigin + Vector3.up * (t * (activePopups[i].isCrit ? 1.65f : 1.15f));
+                Vector3 sp = cam.WorldToScreenPoint(world);
+                if (sp.z < 0.05f)
+                {
+                    view.root.gameObject.SetActive(false);
+                    continue;
+                }
+                if (!view.root.gameObject.activeSelf) view.root.gameObject.SetActive(true);
+
+                view.root.position = new Vector3(sp.x + activePopups[i].driftX * t, sp.y + t * 26f, 0f);
+                float popScale = activePopups[i].isCrit ? (t < 0.16f ? Mathf.Lerp(1.45f, 1.0f, t / 0.16f) : 1.0f) : 1.0f;
+                view.root.localScale = Vector3.one * popScale;
+
+                float alpha = t < 0.65f ? 1f : Mathf.Clamp01((1f - t) / 0.35f);
+                if (view.valueLabel)
+                {
+                    Color c = view.valueLabel.color;
+                    c.a = alpha;
+                    view.valueLabel.color = c;
+                }
+                if (view.critLightningIcon && view.critLightningIcon.enabled)
+                {
+                    Color c = view.critLightningIcon.color;
+                    c.a = alpha;
+                    view.critLightningIcon.color = c;
+                }
+            }
         }
 
         void OnAnyAttackEvaded(GameplayUnit victim, DamageInfo info)
@@ -694,7 +862,7 @@ namespace Zachet.Gameplay
 
             UpdateHoveredHudSlot();
 
-            // Stepping into the Boss Gate portal opens between-locations shop once, then advances
+            // Stepping into the Boss Gate portal opens between-locations shop once, then advances (once Lich Boss is defeated!)
             if (PlayerHero && PlayerHero.IsAlive && stageLandscape && Time.time >= portalCooldownUntil)
             {
                 Vector3 gate = stageLandscape.BossGatePosition;
@@ -703,7 +871,15 @@ namespace Zachet.Gameplay
                     new Vector2(gate.x, gate.z));
                 if (dist <= 4.6f)
                 {
-                    if (!gateShopPromptedThisStage && hud && hud.shopPanel)
+                    if (ActiveBoss && ActiveBoss.IsAlive)
+                    {
+                        if (Time.unscaledTime >= bossPromptCooldownUntil)
+                        {
+                            bossPromptCooldownUntil = Time.unscaledTime + 2.5f;
+                            SetCombatLog("Победите Короля-Лича, чтобы открыть портал!", "#66D2FF");
+                        }
+                    }
+                    else if (!gateShopPromptedThisStage && hud && hud.shopPanel)
                     {
                         gateShopPromptedThisStage = true;
                         portalCooldownUntil = Time.time + 2.5f;
@@ -717,6 +893,7 @@ namespace Zachet.Gameplay
                 }
             }
 
+            UpdateDamagePopups();
             RefreshHud();
         }
 
@@ -789,7 +966,22 @@ namespace Zachet.Gameplay
                 else
                 {
                     hud.statusHintLabel.text =
-                        "WASD / ПКМ — движение · [F] — атака · [Q] Хук · [E] Зловоние · [1-7] предметы · [B] Мешочек";
+                        "WASD / ПКМ — движение · [Space] прыжок · ПКМ-зажатие — камера · [Q] Хук · [E] Зловоние · [B] Мешочек";
+                }
+            }
+
+            if (hud.bossBarPanel)
+            {
+                bool showBoss = ActiveBoss && ActiveBoss.IsAlive && PlayerHero &&
+                                (Vector3.Distance(PlayerHero.transform.position, ActiveBoss.transform.position) <= 48f ||
+                                 ActiveBoss.CurrentHealth < ActiveBoss.MaxHealth - 0.5f);
+                if (hud.bossBarPanel.activeSelf != showBoss)
+                    hud.bossBarPanel.SetActive(showBoss);
+                if (showBoss)
+                {
+                    if (hud.bossNameLabel) hud.bossNameLabel.text = $"{ActiveBoss.unitName} · Этап {CurrentStage}";
+                    if (hud.bossHpFill) hud.bossHpFill.fillAmount = Mathf.Clamp01(ActiveBoss.CurrentHealth / Mathf.Max(1f, ActiveBoss.MaxHealth));
+                    if (hud.bossHpValueLabel) hud.bossHpValueLabel.text = $"{Mathf.CeilToInt(ActiveBoss.CurrentHealth)} / {Mathf.RoundToInt(ActiveBoss.MaxHealth)}";
                 }
             }
 

@@ -197,6 +197,12 @@ namespace Zachet.Gameplay
             float movedDistance = Vector3.Distance(p0, hero.transform.position);
             Check(movedDistance > 2f, $"Hero moves ({movedDistance:0.0} m)");
             Check(Mathf.Abs(hero.transform.position.y - GameplayStageLandscape.Instance.Height(hero.transform.position.x, hero.transform.position.z)) < 0.05f, "Hero stays on terrain");
+            Check(motor.TryJump(), "Hero jump triggered");
+            yield return new WaitForSeconds(0.12f);
+            Check(!motor.IsGrounded, "Hero is airborne during jump");
+            float jumpLandTimeout = Time.time + 2.0f;
+            while (!motor.IsGrounded && Time.time < jumpLandTimeout) yield return null;
+            Check(motor.IsGrounded, "Hero lands cleanly on terrain");
             yield return Capture("02-moved");
 
             // Hook an enemy placed in front
@@ -223,13 +229,28 @@ namespace Zachet.Gameplay
                 Check(!hook.IsBusy && !enemy.IsHooked, "Hook finished, enemy released");
                 Check(Vector3.Distance(enemy.transform.position, hero.transform.position) < 4f, "Enemy pulled to hero");
 
-                // Melee basic attack windup -> impact -> corpse loot + white sparkles -> Loot Window -> Bag Inventory
+                // Melee basic attack windup -> impact -> normal/crit damage popups -> corpse loot + white sparkles -> Loot Window -> Bag Inventory
                 float enemyHpBeforeMelee = enemy.CurrentHealth;
                 Check(hero.TryBasicAttack(enemy), "Melee basic attack windup started");
                 float meleeWait = Time.time + 1.2f;
                 while (enemy.IsAlive && enemy.CurrentHealth >= enemyHpBeforeMelee && Time.time < meleeWait)
                     yield return null;
                 Check(enemy.CurrentHealth < enemyHpBeforeMelee, "Melee basic attack dealt damage after windup");
+
+                if (enemy.IsAlive)
+                {
+                    enemy.TakeDamage(new DamageInfo(25f, DamageType.Physical, hero, "TestHit", canBeEvaded: false, isCrit: false));
+                    yield return null;
+                    bool hasYellowPopup = hud.damagePopups.Any(p => p.root && p.root.gameObject.activeSelf && !p.critLightningIcon.enabled &&
+                        p.valueLabel.color.r > 0.8f && p.valueLabel.color.g > 0.7f);
+                    Check(hasYellowPopup, "Normal hit shows yellow damage popup");
+
+                    enemy.TakeDamage(new DamageInfo(65f, DamageType.Physical, hero, "TestCrit", canBeEvaded: false, isCrit: true));
+                    yield return null;
+                    bool hasRedCritPopup = hud.damagePopups.Any(p => p.root && p.root.gameObject.activeSelf && p.critLightningIcon.enabled &&
+                        p.valueLabel.color.r > 0.8f && p.valueLabel.color.g < 0.35f);
+                    Check(hasRedCritPopup, "Critical hit shows red damage popup with lightning icon");
+                }
 
                 // Finish enemy off to test CorpseLootContainer + white sparkles
                 if (enemy.IsAlive)
@@ -289,7 +310,31 @@ namespace Zachet.Gameplay
             yield return Capture("04-attack-mode");
             session.commandController.CancelCursorTargeting();
 
+            // Upgraded Hook skill range & corridor visual
+            hero.RestoreVitals(hero.MaxHealth, hero.MaxMana);
+            session.commandController.ActivateAbilitySlot(0);
+            yield return null;
+            yield return Capture("12-range-visual");
+            session.commandController.CancelCursorTargeting();
+
             yield return VerifyShop(session, loadout);
+
+            // Big Lich Boss check + defeat Lich to unlock Boss Gate
+            var boss = session.ActiveBoss;
+            Check(boss != null && boss.IsAlive && boss.isBoss && boss.GetComponent<LichBossAI>() != null, "Big Lich Boss spawned at Boss Arena");
+            if (boss)
+            {
+                hero.transform.position = boss.transform.position - Vector3.forward * 8f;
+                session.thirdPersonCamera.SnapToTarget();
+                yield return null;
+                Check(hud.bossBarPanel != null && hud.bossBarPanel.activeSelf, "Boss HP bar visible near Lich Boss");
+                boss.TakeDamage(new DamageInfo(140f, DamageType.Physical, hero, "Крит", canBeEvaded: false, isCrit: true));
+                yield return null;
+                yield return Capture("11-lich-boss");
+                boss.TakeDamage(new DamageInfo(boss.CurrentHealth + 100f, DamageType.Pure, hero, "BossFinisher"));
+                yield return null;
+                Check(!boss.IsAlive && boss.GetComponent<CorpseLootContainer>() != null, "Defeating Lich Boss creates boss corpse loot");
+            }
 
             // Continue from the gate's shop screen using its serialized button.
             int stage = session.CurrentStage;

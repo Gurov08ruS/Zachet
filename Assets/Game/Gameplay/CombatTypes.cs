@@ -25,14 +25,16 @@ namespace Zachet.Gameplay
         public readonly GameplayUnit attacker;
         public readonly string sourceName;
         public readonly bool canBeEvaded;
+        public readonly bool isCrit;
 
-        public DamageInfo(float rawAmount, DamageType type, GameplayUnit attacker, string sourceName = null, bool canBeEvaded = false)
+        public DamageInfo(float rawAmount, DamageType type, GameplayUnit attacker, string sourceName = null, bool canBeEvaded = false, bool isCrit = false)
         {
             this.rawAmount = Mathf.Max(0f, rawAmount);
             this.type = type;
             this.attacker = attacker;
             this.sourceName = sourceName;
             this.canBeEvaded = canBeEvaded;
+            this.isCrit = isCrit;
         }
     }
 
@@ -57,6 +59,15 @@ namespace Zachet.Gameplay
         public const float AbilityAndItemDamagePerStrength = 1f;
         public const float DefaultEvasionPercent = 0f;
         public const float MaxEvasionPercent = 75f;
+        public const float DefaultCritChancePercent = 18f;
+        public const float DefaultCritMultiplier = 1.85f;
+
+        public static bool RollCrit(float critChancePercent, float roll01)
+        {
+            float clamped = Mathf.Clamp(critChancePercent, 0f, 100f);
+            if (clamped <= 0.001f) return false;
+            return roll01 * 100f < clamped;
+        }
 
         public static float ComputeArmorReductionPercent(float targetArmor)
         {

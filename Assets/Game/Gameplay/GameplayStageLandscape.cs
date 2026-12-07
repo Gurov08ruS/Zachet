@@ -27,10 +27,10 @@ namespace Zachet.Gameplay
         public const float RoadShoulderWidth = 2.1f;
         public const float StartZ = 0f;
         public const float BossGateZ = 330f;
-        public const float MinX = -156f;
-        public const float MaxX = 156f;
-        public const float MinZ = -44f;
-        public const float MaxZ = 404f;
+        public const float MinX = -210f;
+        public const float MaxX = 210f;
+        public const float MinZ = -96f;
+        public const float MaxZ = 464f;
         public const float PlayableHalfWidth = 108f;
 
         public Camera viewCamera;
@@ -210,6 +210,7 @@ namespace Zachet.Gameplay
             BuildBossThresholdGate(PathX(BossGateZ), BossGateZ);
             PlaceRockOutcrops(biome);
             PlaceGiantTrees(biome);
+            PlaceBorderBarricades(biome);
             PlaceGrassAndDetails(biome);
             PlaceStreetLighting(biome);
             BuildSurroundingMountainRange(biome);
@@ -372,9 +373,9 @@ namespace Zachet.Gameplay
                 height = Mathf.Lerp(height, startBase, startFlat * 0.9f);
             }
 
-            // Level boss gate arena pad
+            // Level boss gate arena pad (wide 24m fighting arena for Lich Boss)
             float gateDist = Vector2.Distance(new Vector2(x, z), new Vector2(PathX(BossGateZ), BossGateZ));
-            float gateFlat = 1f - SmoothStep01(8f, 18f, gateDist);
+            float gateFlat = 1f - SmoothStep01(12f, 24f, gateDist);
             if (gateFlat > 0f)
             {
                 float gateBase = Mathf.PerlinNoise(offset + PathX(BossGateZ) * Biome.noiseScale * 0.42f, offset + BossGateZ * Biome.noiseScale * 0.42f)
@@ -447,10 +448,10 @@ namespace Zachet.Gameplay
 
         void BuildLargeTerrainMesh()
         {
-            const int countX = 195; // 195 * 1.6 = 312m (-156..+156)
-            const int countZ = 280; // 280 * 1.6 = 448m (-44..+404)
-            const float step = 1.6f;
-            const float normalEps = 0.55f;
+            const int countX = 210; // 210 * 2.0 = 420m (-210..+210)
+            const int countZ = 280; // 280 * 2.0 = 560m (-96..+464)
+            const float step = 2.0f;
+            const float normalEps = 0.65f;
 
             int sizeX = countX + 1;
             int sizeZ = countZ + 1;
@@ -903,6 +904,47 @@ namespace Zachet.Gameplay
             }
         }
 
+        void PlaceBorderBarricades(BiomeDefinition biome)
+        {
+            var barVerts = new List<Vector3>();
+            var barColors = new List<Color>();
+            var barIndices = new List<int>();
+
+            Color rockCol = Color.Lerp(Color.white, biome.highland * 1.85f, 0.72f);
+
+            void AddBarrierCluster(float bx, float bz, float r)
+            {
+                float by = Height(bx, bz);
+                Vector3 sz = new Vector3(r * Next(1.1f, 1.45f), r * Next(0.95f, 1.55f), r * Next(1.1f, 1.45f));
+                AddBoulder(barVerts, barColors, barIndices, new Vector3(bx, by - sz.y * 0.25f, bz), sz, rockCol * Next(0.85f, 1.12f), random.Next());
+                RegisterZone(bx, bz, r * 0.9f, blocking: true, solidRadius: r * 0.85f);
+            }
+
+            // Left & Right natural canyon rockslides along playable boundary
+            for (float z = -22f; z <= BossGateZ + 18f; z += 6.5f)
+            {
+                AddBarrierCluster(-activePlayableHalfWidth - Next(1.0f, 3.2f), z + Next(-1.5f, 1.5f), Next(2.4f, 3.8f));
+                AddBarrierCluster(activePlayableHalfWidth + Next(1.0f, 3.2f), z + Next(-1.5f, 1.5f), Next(2.4f, 3.8f));
+            }
+
+            // Behind StartZ & behind BossGateZ
+            for (float x = -activePlayableHalfWidth; x <= activePlayableHalfWidth; x += 6.2f)
+            {
+                AddBarrierCluster(x + Next(-1.2f, 1.2f), -22.5f - Next(0f, 2.5f), Next(2.5f, 3.8f));
+                AddBarrierCluster(x + Next(-1.2f, 1.2f), BossGateZ + 18.5f + Next(0f, 2.5f), Next(2.5f, 3.8f));
+            }
+
+            if (barVerts.Count > 0)
+            {
+                var mesh = BuildRawMesh("BorderBarricades", barVerts, barColors, barIndices);
+                owned.Add(mesh);
+                var obj = new GameObject("Natural border barricades", typeof(MeshFilter), typeof(MeshRenderer));
+                obj.transform.SetParent(sceneryRoot, false);
+                obj.GetComponent<MeshFilter>().sharedMesh = mesh;
+                obj.GetComponent<MeshRenderer>().sharedMaterial = GetOrCreateSurfaceMaterial("rock");
+            }
+        }
+
         void BuildSurroundingMountainRange(BiomeDefinition biome)
         {
             var verts = new List<Vector3>();
@@ -913,20 +955,27 @@ namespace Zachet.Gameplay
             Color summitColor = Color.Lerp(baseColor, biome.peakColor * 1.4f, 0.7f);
 
             // Far horizon behind Boss Gate
-            for (int i = 0; i < 18; i++)
+            for (int i = 0; i < 20; i++)
             {
-                float x = -180f + i * 21f + Next(-5f, 5f);
-                float z = 415f + Next(-10f, 20f) + Mathf.Abs(x) * 0.1f;
-                AddMountainPeak(verts, cols, tris, new Vector3(x, -6f, z), Next(24f, 38f), Next(36f, 74f), baseColor, summitColor, random.Next());
+                float x = -205f + i * 21.5f + Next(-5f, 5f);
+                float z = 428f + Next(-10f, 20f) + Mathf.Abs(x) * 0.08f;
+                AddMountainPeak(verts, cols, tris, new Vector3(x, -6f, z), Next(26f, 40f), Next(40f, 78f), baseColor, summitColor, random.Next());
             }
-            // Flanking left and right mountain ranges along the 450m corridor
+            // Far horizon behind StartZ (360-degree enclosure so RMB orbit never sees map void!)
+            for (int i = 0; i < 20; i++)
+            {
+                float x = -205f + i * 21.5f + Next(-5f, 5f);
+                float z = -76f + Next(-12f, 10f) - Mathf.Abs(x) * 0.06f;
+                AddMountainPeak(verts, cols, tris, new Vector3(x, -6f, z), Next(26f, 40f), Next(36f, 68f), baseColor, summitColor, random.Next());
+            }
+            // Flanking left and right mountain ranges along the entire 560m corridor
             for (int side = -1; side <= 1; side += 2)
             {
-                for (int i = 0; i < 16; i++)
+                for (int i = 0; i < 20; i++)
                 {
-                    float z = -35f + i * 29f + Next(-6f, 6f);
-                    float x = side * (162f + Next(-8f, 16f));
-                    AddMountainPeak(verts, cols, tris, new Vector3(x, -5f, z), Next(22f, 34f), Next(28f, 62f), baseColor, summitColor, random.Next());
+                    float z = -75f + i * 26.5f + Next(-6f, 6f);
+                    float x = side * (172f + Next(-8f, 18f));
+                    AddMountainPeak(verts, cols, tris, new Vector3(x, -5f, z), Next(24f, 36f), Next(34f, 68f), baseColor, summitColor, random.Next());
                 }
             }
 

@@ -21,7 +21,7 @@ namespace Zachet.Gameplay
         float radius;
         float dirSign;
 
-        public static void SpawnMeleeImpact(Vector3 attackerPos, Vector3 targetPos, bool isPlayerAttack, bool evaded)
+        public static void SpawnMeleeImpact(Vector3 attackerPos, Vector3 targetPos, bool isPlayerAttack, bool evaded, bool isCrit = false)
         {
             Vector3 flatDir = targetPos - attackerPos;
             flatDir.y = 0f;
@@ -31,15 +31,15 @@ namespace Zachet.Gameplay
             Vector3 hitPos = Vector3.Lerp(attackerPos, targetPos, 0.65f) + Vector3.up * 1.05f;
             var go = new GameObject("MeleeHitFx");
             var fx = go.AddComponent<CombatHitFx>();
-            fx.Init(hitPos, flatDir, isPlayerAttack, evaded);
+            fx.Init(hitPos, flatDir, isPlayerAttack, evaded, isCrit);
         }
 
-        void Init(Vector3 hitPos, Vector3 flatDir, bool isPlayerAttack, bool evaded)
+        void Init(Vector3 hitPos, Vector3 flatDir, bool isPlayerAttack, bool evaded, bool isCrit)
         {
             center = hitPos;
             forward = flatDir;
             right = Vector3.Cross(Vector3.up, forward).normalized;
-            radius = isPlayerAttack ? 1.15f : 0.85f;
+            radius = isCrit ? 1.45f : (isPlayerAttack ? 1.15f : 0.85f);
             dirSign = Random.value > 0.5f ? 1f : -1f;
 
             var sh = Resources.Load<Shader>("Effects/SelectionRing");
@@ -51,23 +51,25 @@ namespace Zachet.Gameplay
             arc.useWorldSpace = true;
             arc.loop = false;
             arc.positionCount = 14;
-            arc.widthMultiplier = isPlayerAttack ? 0.24f : 0.16f;
+            arc.widthMultiplier = isCrit ? 0.34f : (isPlayerAttack ? 0.24f : 0.16f);
             arc.shadowCastingMode = ShadowCastingMode.Off;
             arc.receiveShadows = false;
 
             Color c = evaded
                 ? new Color(0.75f, 0.90f, 1f, 0.7f)
-                : (isPlayerAttack ? new Color(1f, 0.84f, 0.48f, 0.95f) : new Color(0.95f, 0.36f, 0.24f, 0.85f));
+                : (isCrit
+                    ? new Color(1f, 0.26f, 0.20f, 0.98f)
+                    : (isPlayerAttack ? new Color(1f, 0.84f, 0.48f, 0.95f) : new Color(0.95f, 0.36f, 0.24f, 0.85f)));
             arc.startColor = new Color(c.r, c.g, c.b, 0.1f);
             arc.endColor = c;
 
             if (!evaded)
-                SpawnSparks(hitPos, isPlayerAttack ? new Color(1f, 0.86f, 0.52f, 1f) : new Color(1f, 0.42f, 0.28f, 1f));
+                SpawnSparks(hitPos, isCrit ? new Color(1f, 0.32f, 0.18f, 1f) : (isPlayerAttack ? new Color(1f, 0.86f, 0.52f, 1f) : new Color(1f, 0.42f, 0.28f, 1f)), isCrit ? 18 : 10);
 
             UpdateArc(0f);
         }
 
-        void SpawnSparks(Vector3 pos, Color col)
+        void SpawnSparks(Vector3 pos, Color col, int burstCount)
         {
             var psObj = new GameObject("Sparks");
             psObj.transform.SetParent(transform, false);
@@ -87,7 +89,7 @@ namespace Zachet.Gameplay
             var emission = ps.emission;
             emission.enabled = true;
             emission.rateOverTime = 0f;
-            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, 10) });
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)burstCount) });
 
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Sphere;

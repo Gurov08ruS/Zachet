@@ -9,14 +9,19 @@ namespace Zachet.Gameplay
         public float baseMoveSpeed = 5.4f;
         public float turnSpeedDegrees = 720f;
         public float maxClimbSlope = 1.45f;
+        public float jumpVelocity = 9.2f;
+        public float gravity = 24f;
 
         Vector3 moveDirection;
+        float verticalOffset;
+        float verticalVelocity;
         GameplayUnit unit;
         HeroAnimation anim;
         MeatHookAbility hook;
 
         public float EffectiveMoveSpeed => baseMoveSpeed * (unit ? unit.moveSpeedMultiplier * (1f + unit.bonusMoveSpeedFraction) : 1f);
         public bool CanMove => (!unit || unit.IsControllable) && (!hook || !hook.IsBusy);
+        public bool IsGrounded => verticalOffset <= 0.001f;
 
         void Awake()
         {
@@ -40,9 +45,29 @@ namespace Zachet.Gameplay
             return Quaternion.Angle(transform.rotation, targetRot);
         }
 
+        public bool TryJump()
+        {
+            if (!IsGrounded || !CanMove || (unit && !unit.IsAlive)) return false;
+            verticalVelocity = jumpVelocity;
+            verticalOffset = 0.02f;
+            anim?.PlayAction(HeroAnimation.HookEndAlt, 0.36f, 0.06f, canCancelByMove: true, playbackSpeed: 1.35f);
+            return true;
+        }
+
         void Update()
         {
             if (unit && !unit.IsAlive) return;
+
+            if (!IsGrounded || verticalVelocity > 0f)
+            {
+                verticalOffset += verticalVelocity * Time.deltaTime;
+                verticalVelocity -= gravity * Time.deltaTime;
+                if (verticalOffset <= 0f)
+                {
+                    verticalOffset = 0f;
+                    verticalVelocity = 0f;
+                }
+            }
 
             SnapToGround();
 
@@ -65,7 +90,8 @@ namespace Zachet.Gameplay
 
             SeparateUnits(Time.deltaTime);
             SnapToGround();
-            anim?.Locomotion(movedSpeed);
+            if (IsGrounded)
+                anim?.Locomotion(movedSpeed);
         }
 
         float Step(Vector3 dir)
@@ -125,7 +151,7 @@ namespace Zachet.Gameplay
             var stage = GameplayStageLandscape.Instance;
             if (!stage) return;
             Vector3 p = transform.position;
-            p.y = stage.Height(p.x, p.z);
+            p.y = stage.Height(p.x, p.z) + verticalOffset;
             transform.position = p;
         }
     }

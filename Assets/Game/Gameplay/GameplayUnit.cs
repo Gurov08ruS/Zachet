@@ -22,6 +22,7 @@ namespace Zachet.Gameplay
         public float collisionRadius = 0.65f;
         public HeroPrimaryAttribute primaryAttribute = HeroPrimaryAttribute.Strength;
         public bool isCreep;
+        public bool isBoss;
 
         [Header("Loot Rewards")]
         public int goldRewardMin = 15;
@@ -45,6 +46,8 @@ namespace Zachet.Gameplay
         public float baseAttackSpeed = 100f;
         public float baseAttackTime = 1.6f;
         public float attackRange = 2.4f;
+        [Range(0f, 100f)] public float baseCritChancePercent = CombatRules.DefaultCritChancePercent;
+        public float critMultiplier = CombatRules.DefaultCritMultiplier;
 
         // Dynamic bonuses from passives / items
         [NonSerialized] public float bonusStrength;
@@ -282,10 +285,12 @@ namespace Zachet.Gameplay
                 float maxReach = attackRange + collisionRadius + swingTarget.collisionRadius + 0.85f;
                 if (diff.magnitude <= maxReach)
                 {
-                    var dmg = new DamageInfo(BasicAttackDamage, DamageType.Physical, this, "Атака", canBeEvaded: true);
+                    bool isCrit = team == UnitTeam.Player && CombatRules.RollCrit(baseCritChancePercent, UnityEngine.Random.value);
+                    float rawDmg = isCrit ? BasicAttackDamage * critMultiplier : BasicAttackDamage;
+                    var dmg = new DamageInfo(rawDmg, DamageType.Physical, this, isCrit ? "Крит" : "Атака", canBeEvaded: true, isCrit: isCrit);
                     float dealt = swingTarget.TakeDamage(dmg);
                     nextAttackTime = attackStartTime + AttackInterval;
-                    CombatHitFx.SpawnMeleeImpact(transform.position, swingTarget.transform.position, team == UnitTeam.Player, dealt <= 0.001f);
+                    CombatHitFx.SpawnMeleeImpact(transform.position, swingTarget.transform.position, team == UnitTeam.Player, dealt <= 0.001f, isCrit && dealt > 0.001f);
                     if (meleeImpactClip && combatAudio && dealt > 0.001f)
                     {
                         combatAudio.pitch = team == UnitTeam.Player ? UnityEngine.Random.Range(1.08f, 1.24f) : UnityEngine.Random.Range(0.85f, 1.0f);
