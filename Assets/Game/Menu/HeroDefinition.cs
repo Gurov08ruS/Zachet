@@ -35,6 +35,7 @@ namespace Zachet.Menu
         public float baseManaRegen = 0.5f;
         public float baseArmor = 1f;
         public float baseMagicResistancePercent = 0f;
+        [Range(0f, 75f)] public float baseEvasionPercent = 0f;
         public float baseAttackDamage = 32f;
         public float baseAttackSpeed = 100f;
         public float baseAttackTime = 1.6f;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -104,8 +105,10 @@ namespace Zachet.Menu
             for (int i = 0; i < view.heroSlots.Length; i++)
                 view.heroSlots[i].frame.color = i == index ? Color.white : new Color(.62f,.65f,.68f);
             heroDescription.text = hero.description;
+            bool hasSave = File.Exists(Path.Combine(Application.persistentDataPath, "zachet_save.json"));
             heroStatus.text = string.IsNullOrWhiteSpace(catalog.gameplayScene)
-                ? "Герои подготовлены к выбору. Игровая сцена появится позже." : "Герой готов к путешествию.";
+                ? "Герои подготовлены к выбору. Игровая сцена появится позже."
+                : (hasSave ? "Найдено сохранение забега — прогресс восстановится при входе." : "Герой готов к путешествию.");
             startButton.interactable = true;
             if (heroPreview) Destroy(heroPreview);
             if (hero.previewPrefab)
