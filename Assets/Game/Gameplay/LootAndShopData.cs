@@ -9,7 +9,8 @@ namespace Zachet.Gameplay
         Beast = 0,
         Undead = 1,
         Metal = 2,
-        Relic = 3
+        Relic = 3,
+        Cloth = 4
     }
 
     [Serializable]
@@ -20,6 +21,11 @@ namespace Zachet.Gameplay
         public JunkCategory category;
         public int baseSellPrice;
         public Color visualColor;
+        public string iconResource;
+        public Color borderColor;
+
+        Sprite cachedIcon;
+        public Sprite Icon => cachedIcon ? cachedIcon : (cachedIcon = string.IsNullOrEmpty(iconResource) ? null : Resources.Load<Sprite>(iconResource));
     }
 
     [Serializable]
@@ -27,6 +33,13 @@ namespace Zachet.Gameplay
     {
         public string id;
         public int count;
+    }
+
+    public enum ShopUpgrade
+    {
+        None,
+        Vitality,
+        Weapon
     }
 
     [Serializable]
@@ -37,7 +50,24 @@ namespace Zachet.Gameplay
         public string description;
         public int price;
         public string iconResource;
+        public bool repeatable;
+        public ShopUpgrade upgrade;
         public bool purchased;
+
+        Sprite icon;
+        public Sprite Icon => icon ? icon : (icon = Resources.Load<Sprite>(iconResource));
+
+        public string UnavailableReason(HeroLoadout loadout, out int currentPrice)
+        {
+            int level = loadout.GetShopUpgradeLevel(upgrade);
+            currentPrice = price + level * 50;
+            if (level >= HeroLoadout.MaxShopUpgradeLevel) return "Макс. уровень";
+            if (purchased) return "Куплено";
+            if (upgrade == ShopUpgrade.None && loadout.FindItemDestination(itemId, repeatable) < 0)
+                return "Сумка полна";
+            if (loadout.Gold < currentPrice) return "Мало золота";
+            return null;
+        }
     }
 
     public sealed class ShopMerchantState
@@ -64,16 +94,17 @@ namespace Zachet.Gameplay
         public string DescribeJunkPolicy()
         {
             if (!acceptsJunk)
-                return "Этот торговец не скупает трофейный мусор (повезёт на следующем привале).";
+                return "На этом этапе торговец не скупает трофеи.";
             if (acceptsAllJunk)
                 return $"Скупает любые трофеи ({Mathf.RoundToInt(sellMultiplier * 100f)}% цены).";
 
             string catName = acceptedCategory switch
             {
-                JunkCategory.Beast => "клыки и шкуры зверей",
+                JunkCategory.Beast => "клыки, мясо и шкуры зверей",
                 JunkCategory.Undead => "кости и останки",
                 JunkCategory.Metal => "лом и обломки оружия",
-                JunkCategory.Relic => "осколки искажения",
+                JunkCategory.Relic => "магические кристаллы и осколки",
+                JunkCategory.Cloth => "ткань и лоскуты",
                 _ => "трофеи"
             };
             return $"Скупает только {catName} ({Mathf.RoundToInt(sellMultiplier * 100f)}% цены).";
@@ -90,7 +121,9 @@ namespace Zachet.Gameplay
                 title = "Острый клык",
                 category = JunkCategory.Beast,
                 baseSellPrice = 18,
-                visualColor = new Color(0.92f, 0.88f, 0.72f, 1f)
+                visualColor = new Color(0.92f, 0.88f, 0.72f, 1f),
+                iconResource = "PudgeWars/Icons/junk_fang",
+                borderColor = new Color(0.86f, 0.76f, 0.48f, 1f)
             },
             new JunkItemDef
             {
@@ -98,7 +131,39 @@ namespace Zachet.Gameplay
                 title = "Потрёпанная шкура",
                 category = JunkCategory.Beast,
                 baseSellPrice = 26,
-                visualColor = new Color(0.56f, 0.36f, 0.22f, 1f)
+                visualColor = new Color(0.56f, 0.36f, 0.22f, 1f),
+                iconResource = "PudgeWars/Icons/junk_pelt",
+                borderColor = new Color(0.74f, 0.48f, 0.26f, 1f)
+            },
+            new JunkItemDef
+            {
+                id = "cloth",
+                title = "Грубая ткань",
+                category = JunkCategory.Cloth,
+                baseSellPrice = 20,
+                visualColor = new Color(0.82f, 0.78f, 0.70f, 1f),
+                iconResource = "PudgeWars/Icons/junk_cloth",
+                borderColor = new Color(0.72f, 0.75f, 0.82f, 1f)
+            },
+            new JunkItemDef
+            {
+                id = "meat",
+                title = "Сырое мясо",
+                category = JunkCategory.Beast,
+                baseSellPrice = 24,
+                visualColor = new Color(0.80f, 0.26f, 0.22f, 1f),
+                iconResource = "PudgeWars/Icons/junk_meat",
+                borderColor = new Color(0.86f, 0.30f, 0.26f, 1f)
+            },
+            new JunkItemDef
+            {
+                id = "crystals",
+                title = "Магические кристаллы",
+                category = JunkCategory.Relic,
+                baseSellPrice = 44,
+                visualColor = new Color(0.42f, 0.84f, 0.92f, 1f),
+                iconResource = "PudgeWars/Icons/junk_crystals",
+                borderColor = new Color(0.32f, 0.86f, 0.72f, 1f)
             },
             new JunkItemDef
             {
@@ -106,7 +171,9 @@ namespace Zachet.Gameplay
                 title = "Треснувшая кость",
                 category = JunkCategory.Undead,
                 baseSellPrice = 22,
-                visualColor = new Color(0.84f, 0.82f, 0.76f, 1f)
+                visualColor = new Color(0.84f, 0.82f, 0.76f, 1f),
+                iconResource = "PudgeWars/Icons/junk_bone",
+                borderColor = new Color(0.76f, 0.74f, 0.68f, 1f)
             },
             new JunkItemDef
             {
@@ -114,7 +181,9 @@ namespace Zachet.Gameplay
                 title = "Обломок клинка",
                 category = JunkCategory.Metal,
                 baseSellPrice = 32,
-                visualColor = new Color(0.58f, 0.64f, 0.70f, 1f)
+                visualColor = new Color(0.58f, 0.64f, 0.70f, 1f),
+                iconResource = "PudgeWars/Icons/junk_scrap",
+                borderColor = new Color(0.58f, 0.72f, 0.86f, 1f)
             },
             new JunkItemDef
             {
@@ -122,7 +191,9 @@ namespace Zachet.Gameplay
                 title = "Осколок искажения",
                 category = JunkCategory.Relic,
                 baseSellPrice = 44,
-                visualColor = new Color(0.54f, 0.32f, 0.84f, 1f)
+                visualColor = new Color(0.54f, 0.32f, 0.84f, 1f),
+                iconResource = "PudgeWars/Icons/junk_crystals",
+                borderColor = new Color(0.68f, 0.42f, 0.96f, 1f)
             }
         };
 
@@ -165,12 +236,14 @@ namespace Zachet.Gameplay
             if (isCreep)
             {
                 int roll = rng.Next(100);
-                if (roll < 36) return JunkDefs[0]; // fang
-                if (roll < 68) return JunkDefs[1]; // pelt
-                if (roll < 90) return JunkDefs[2]; // bone
-                return JunkDefs[3];                // scrap_blade
+                if (roll < 24) return JunkDefs[0]; // fang
+                if (roll < 46) return JunkDefs[1]; // pelt
+                if (roll < 68) return JunkDefs[2]; // cloth
+                if (roll < 86) return JunkDefs[3]; // meat
+                return JunkDefs[5];                // bone
             }
-            return JunkDefs[rng.Next(JunkDefs.Length)];
+            // Stronger enemies can drop crystals & scrap blades too
+            return JunkDefs[rng.Next(JunkDefs.Length - 1)];
         }
 
         public static ItemSlotData CreateItemById(string id, string hotkey = "")
@@ -238,7 +311,7 @@ namespace Zachet.Gameplay
                     return new ItemSlotData
                     {
                         id = "healing_salve",
-                        title = "Целебный бальзам (+260 HP)",
+                        title = "Зелье лечения (+260 ОЗ)",
                         hotkey = hotkey,
                         hasItem = true,
                         targeting = SlotTargetingMode.InstantOrToggle,
@@ -349,9 +422,10 @@ namespace Zachet.Gameplay
             "healing_salve" => new ShopOffer
             {
                 itemId = "healing_salve",
-                title = "Целебный бальзам (x2)",
-                description = "Восстанавливает 260 здоровья при применении.",
+                title = "Зелье лечения",
+                description = "Два заряда. Каждый восстанавливает 260 здоровья.",
                 price = 65,
+                repeatable = true,
                 iconResource = "PudgeWars/Icons/rot_ability"
             },
             "buckler" => new ShopOffer
@@ -410,6 +484,24 @@ namespace Zachet.Gameplay
                 price = 320,
                 iconResource = "PudgeWars/Icons/sange"
             },
+            "vitality_upgrade" => new ShopOffer
+            {
+                itemId = "vitality_upgrade",
+                title = "Закалка тела",
+                description = "+120 к максимуму здоровья за уровень.",
+                price = 100,
+                upgrade = ShopUpgrade.Vitality,
+                iconResource = "PudgeWars/Icons/pudge_portrait"
+            },
+            "weapon_upgrade" => new ShopOffer
+            {
+                itemId = "weapon_upgrade",
+                title = "Заточка оружия",
+                description = "+12 к урону обычной атаки за уровень.",
+                price = 115,
+                upgrade = ShopUpgrade.Weapon,
+                iconResource = "PudgeWars/Icons/attack_cmd"
+            },
             _ => null
         };
 
@@ -421,7 +513,7 @@ namespace Zachet.Gameplay
                 merchantName = MerchantNames[rng.Next(MerchantNames.Length)],
                 acceptsJunk = rng.Next(100) < 65,
                 acceptsAllJunk = rng.Next(100) < 50,
-                acceptedCategory = (JunkCategory)rng.Next(4),
+                acceptedCategory = (JunkCategory)rng.Next(5),
                 sellMultiplier = 0.85f + (float)rng.NextDouble() * 0.45f
             };
 
@@ -439,6 +531,9 @@ namespace Zachet.Gameplay
                 pool.RemoveAt(idx);
             }
 
+            chosen.Add("vitality_upgrade");
+            chosen.Add("weapon_upgrade");
+
             for (int i = 0; i < chosen.Count; i++)
             {
                 var offer = CreateOfferDefinition(chosen[i]);
@@ -448,5 +543,59 @@ namespace Zachet.Gameplay
 
             return merchant;
         }
+    }
+
+    public static class ItemBorderPalette
+    {
+        public static readonly Color Empty = new Color(0.30f, 0.27f, 0.24f, 0.88f);
+        public static readonly Color Strength = new Color(0.92f, 0.28f, 0.22f, 1f);
+        public static readonly Color Agility = new Color(0.22f, 0.84f, 0.42f, 1f);
+        public static readonly Color Intelligence = new Color(0.24f, 0.58f, 1.00f, 1f);
+        public static readonly Color AllAttributes = new Color(0.98f, 0.78f, 0.26f, 1f);
+        public static readonly Color Consumable = new Color(0.18f, 0.84f, 0.66f, 1f);
+        public static readonly Color ArmorDefense = new Color(0.62f, 0.72f, 0.84f, 1f);
+        public static readonly Color Copper = new Color(0.82f, 0.48f, 0.24f, 1f);
+        public static readonly Color Silver = new Color(0.76f, 0.82f, 0.90f, 1f);
+        public static readonly Color Gold = new Color(1.00f, 0.82f, 0.24f, 1f);
+        public static readonly Color ActiveSkill = new Color(0.86f, 0.68f, 0.34f, 1f);
+        public static readonly Color PassiveSkill = new Color(0.52f, 0.48f, 0.40f, 1f);
+        public static readonly Color SelectedHighlight = new Color(0.45f, 1.00f, 0.54f, 1f);
+
+        public static Color GetItemBorderColor(ItemSlotData item)
+        {
+            if (item == null || !item.hasItem) return Empty;
+            if (item.isConsumable) return Consumable;
+            if (item.bonusStrength > 0f && item.bonusAgility > 0f && item.bonusIntelligence > 0f)
+                return AllAttributes;
+            if (item.bonusStrength >= item.bonusAgility && item.bonusStrength >= item.bonusIntelligence && item.bonusStrength > 0f)
+                return Strength;
+            if (item.bonusAgility > 0f || item.bonusEvasionPercent > 0f)
+                return Agility;
+            if (item.bonusIntelligence > 0f || item.bonusFlatMana > 0f)
+                return Intelligence;
+            if (item.bonusArmor > 0f)
+                return ArmorDefense;
+            return ActiveSkill;
+        }
+
+        public static Color GetAbilityBorderColor(AbilitySlotData ability)
+        {
+            if (ability == null) return Empty;
+            return ability.isPassive ? PassiveSkill : ActiveSkill;
+        }
+
+        public static Color GetJunkBorderColor(JunkItemDef def)
+        {
+            if (def == null) return Empty;
+            return def.borderColor.a > 0.01f ? def.borderColor : new Color(0.68f, 0.64f, 0.56f, 1f);
+        }
+
+        public static Color GetCurrencyBorderColor(LootEntryKind kind) => kind switch
+        {
+            LootEntryKind.Gold => Gold,
+            LootEntryKind.Silver => Silver,
+            LootEntryKind.Copper => Copper,
+            _ => Empty
+        };
     }
 }

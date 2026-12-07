@@ -153,6 +153,8 @@ namespace Zachet.Menu.Editor
             compactNormal = SaveSprite("ControlNormal", MenuArt.SmallButton(0));
             compactHover = SaveSprite("ControlHover", MenuArt.SmallButton(1));
             compactPressed = SaveSprite("ControlPressed", MenuArt.SmallButton(2));
+            SaveSprite("SlotBackdrop", MenuArt.SlotBackdrop());
+            SaveSprite("SlotFrameBorder", MenuArt.SlotFrameBorder());
             for (int i = 0; i < 3; i++) sigils[i] = SaveSprite("HeroSigil" + i, MenuArt.Crest(i));
             var fallback = SaveFont("Fallback", catalog.fallbackFont);
             body = SaveFont("Interface", catalog.interfaceFont);

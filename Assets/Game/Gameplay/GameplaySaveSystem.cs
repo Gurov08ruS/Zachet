@@ -17,7 +17,7 @@ namespace Zachet.Gameplay
     [Serializable]
     public sealed class GameSaveData
     {
-        public int version = 1;
+        public int version = 2;
         public string savedAtUtc;
         public string heroId;
         public int currentStage = 1;
@@ -26,13 +26,18 @@ namespace Zachet.Gameplay
         public float currentHealth;
         public float currentMana;
         public int gold;
+        public int silver;
+        public int copper;
         public int fleshHeapKills;
+        public int vitalityUpgradeLevel;
+        public int weaponUpgradeLevel;
         public float posX;
         public float posY;
         public float posZ;
         public float rotY;
         public List<SavedItemEntry> items = new List<SavedItemEntry>();
         public List<JunkStack> junk = new List<JunkStack>();
+        public List<string> purchasedShopOffers = new List<string>();
     }
 
     public static class GameplaySaveSystem
@@ -119,12 +124,21 @@ namespace Zachet.Gameplay
                 currentHealth = hero.IsAlive ? hero.CurrentHealth : hero.MaxHealth,
                 currentMana = hero.IsAlive ? hero.CurrentMana : hero.MaxMana,
                 gold = loadout ? loadout.Gold : 0,
+                silver = loadout ? loadout.Silver : 0,
+                copper = loadout ? loadout.Copper : 0,
                 fleshHeapKills = loadout ? loadout.FleshHeapKills : 0,
+                vitalityUpgradeLevel = loadout ? loadout.VitalityUpgradeLevel : 0,
+                weaponUpgradeLevel = loadout ? loadout.WeaponUpgradeLevel : 0,
                 posX = hero.transform.position.x,
                 posY = hero.transform.position.y,
                 posZ = hero.transform.position.z,
                 rotY = hero.transform.eulerAngles.y
             };
+
+            if (session.CurrentMerchant != null)
+                foreach (var offer in session.CurrentMerchant.offers)
+                    if (offer.purchased)
+                        data.purchasedShopOffers.Add(offer.itemId);
 
             if (loadout != null && loadout.items != null)
             {

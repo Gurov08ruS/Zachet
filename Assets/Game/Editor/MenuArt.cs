@@ -221,5 +221,95 @@ namespace Zachet.Menu
             texture.Apply(false, false);
             return Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f), PixelsPerUnit);
         }
+
+        public static Sprite SlotBackdrop()
+        {
+            const int widthUnits = 64;
+            const int heightUnits = 64;
+            int width = widthUnits * Scale;
+            int height = heightUnits * Scale;
+            float radiusPx = 7f * Scale;
+            int borderPx = 10 * Scale;
+
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = "Slot backdrop",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp
+            };
+
+            var pixels = new Color32[width * height];
+            for (int y = 0; y < height; y++)
+            {
+                float py = y + 0.5f;
+                float vertical = py / height;
+                for (int x = 0; x < width; x++)
+                {
+                    float px = x + 0.5f;
+                    float sdf = RoundedRectSdf(px, py, width, height, radiusPx);
+                    float alpha = SmoothStep01(-0.8f, 0.8f, sdf);
+                    // Recessed dark socket with subtle inner shadow near edges
+                    float depth = SmoothStep01(0f, 7f * Scale, sdf);
+                    float v = Mathf.Lerp(0.03f, 0.085f + vertical * 0.025f, depth);
+                    pixels[y * width + x] = new Color(v * 0.95f, v * 0.88f, v * 0.82f, alpha * 0.96f);
+                }
+            }
+
+            texture.SetPixels32(pixels);
+            texture.Apply(false, false);
+            return Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f),
+                PixelsPerUnit, 0, SpriteMeshType.FullRect, new Vector4(borderPx, borderPx, borderPx, borderPx));
+        }
+
+        public static Sprite SlotFrameBorder()
+        {
+            const int widthUnits = 64;
+            const int heightUnits = 64;
+            int width = widthUnits * Scale;
+            int height = heightUnits * Scale;
+            float radiusPx = 7f * Scale;
+            int borderPx = 12 * Scale;
+            float outerRim = 1.4f * Scale;
+            float bevelPeak = 3.6f * Scale;
+            float innerEdge = 5.4f * Scale;
+
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = "Slot frame border",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp
+            };
+
+            var pixels = new Color32[width * height];
+            for (int y = 0; y < height; y++)
+            {
+                float py = y + 0.5f;
+                float vertical = py / height;
+                for (int x = 0; x < width; x++)
+                {
+                    float px = x + 0.5f;
+                    float sdf = RoundedRectSdf(px, py, width, height, radiusPx);
+
+                    float outerAlpha = SmoothStep01(-0.75f, 0.75f, sdf);
+                    float innerHole = SmoothStep01(innerEdge - 0.75f, innerEdge + 0.75f, sdf);
+                    float alpha = outerAlpha * (1f - innerHole);
+
+                    // Neutral grayscale metallic bevel so Image.color tints cleanly
+                    float tBevel = SmoothStep01(outerRim - 0.5f, bevelPeak, sdf);
+                    float tInner = SmoothStep01(bevelPeak, innerEdge, sdf);
+                    float ridge = Mathf.Lerp(0.32f, 1.0f, tBevel);
+                    ridge = Mathf.Lerp(ridge, 0.42f, tInner);
+                    float sheen = Mathf.Lerp(0.84f, 1.08f, vertical);
+                    float lum = Mathf.Clamp01(ridge * sheen);
+
+                    pixels[y * width + x] = new Color(lum, lum, lum, alpha);
+                }
+            }
+
+            texture.SetPixels32(pixels);
+            texture.Apply(false, false);
+            return Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f),
+                PixelsPerUnit, 0, SpriteMeshType.FullRect, new Vector4(borderPx, borderPx, borderPx, borderPx));
+        }
     }
 }

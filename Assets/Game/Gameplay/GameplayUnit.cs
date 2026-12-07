@@ -13,6 +13,7 @@ namespace Zachet.Gameplay
         public static event Action<GameplayUnit, GameplayUnit> AnyUnitKilled;
         public static event Action<GameplayUnit, DamageInfo, float> AnyDamageDealt;
         public static event Action<GameplayUnit, DamageInfo> AnyAttackEvaded;
+        public static event Action<GameplayUnit, GameplayUnit, float> AnyBasicAttackImpact;
 
         [Header("Identity")]
         public string unitName = "Мясник";
@@ -107,6 +108,17 @@ namespace Zachet.Gameplay
         public bool IsHooked => HookedBy != null;
         public bool IsStunned => Time.time < stunUntil;
         public bool IsControllable => IsAlive && !IsHooked && !IsStunned;
+        public bool IsAttackWindingUp => attackPhase == AttackPhase.Windup;
+
+        enum AttackPhase { None, Windup, Backswing }
+        AttackPhase attackPhase;
+        GameplayUnit swingTarget;
+        float attackStartTime;
+        float attackImpactTime;
+        float attackBackswingEndTime;
+        int attackComboIndex;
+        AudioSource combatAudio;
+        AudioClip meleeImpactClip;
 
         float lastMaxHealth;
         float lastMaxMana;
@@ -140,6 +152,14 @@ namespace Zachet.Gameplay
             motor = GetComponent<HeroMotor>();
             renderers = GetComponentsInChildren<Renderer>(true);
             flashBlock = new MaterialPropertyBlock();
+            meleeImpactClip = Resources.Load<AudioClip>("Audio/Hook/hook_impact");
+            combatAudio = GetComponent<AudioSource>();
+            if (!combatAudio)
+            {
+                combatAudio = gameObject.AddComponent<AudioSource>();
+                combatAudio.playOnAwake = false;
+                combatAudio.spatialBlend = 0f;
+            }
             InitializeVitals();
         }
 
@@ -231,6 +251,59 @@ namespace Zachet.Gameplay
                 hitFlashTimer -= Time.deltaTime;
                 ApplyHitFlash(hitFlashTimer > 0f ? Mathf.Clamp01(hitFlashTimer / 0.14f) : 0f);
             }
+
+            UpdateBasicAttackState();
+        }
+
+        void UpdateBasicAttackState()
+        {
+            if (attackPhase == AttackPhase.None) return;
+
+            if (!IsControllable)
+            {
+                CancelBasicAttack();
+                return;
+            }
+
+            if (attackPhase == AttackPhase.Windup)
+            {
+                if (!swingTarget || !swingTarget.IsAlive)
+                {
+                    CancelBasicAttack();
+                    return;
+                }
+
+                Vector3 diff = swingTarget.transform.position - transform.position;
+                diff.y = 0f;
+                if (motor) motor.TurnToward(diff, Time.deltaTime * 2.8f);
+
+                if (Time.time < attackImpactTime) return;
+
+                float maxReach = attackRange + collisionRadius + swingTarget.collisionRadius + 0.85f;
+                if (diff.magnitude <= maxReach)
+                {
+                    var dmg = new DamageInfo(BasicAttackDamage, DamageType.Physical, this, "Атака", canBeEvaded: true);
+                    float dealt = swingTarget.TakeDamage(dmg);
+                    nextAttackTime = attackStartTime + AttackInterval;
+                    CombatHitFx.SpawnMeleeImpact(transform.position, swingTarget.transform.position, team == UnitTeam.Player, dealt <= 0.001f);
+                    if (meleeImpactClip && combatAudio && dealt > 0.001f)
+                    {
+                        combatAudio.pitch = team == UnitTeam.Player ? UnityEngine.Random.Range(1.08f, 1.24f) : UnityEngine.Random.Range(0.85f, 1.0f);
+                        combatAudio.PlayOneShot(meleeImpactClip, team == UnitTeam.Player ? 0.34f : 0.18f);
+                    }
+                    AnyBasicAttackImpact?.Invoke(this, swingTarget, dealt);
+                    attackPhase = AttackPhase.Backswing;
+                }
+                else
+                {
+                    CancelBasicAttack();
+                }
+            }
+            else if (attackPhase == AttackPhase.Backswing && Time.time >= attackBackswingEndTime)
+            {
+                attackPhase = AttackPhase.None;
+                swingTarget = null;
+            }
         }
 
         public void ApplySlow(float multiplier, float duration)
@@ -242,6 +315,7 @@ namespace Zachet.Gameplay
         public void ApplyStun(float duration)
         {
             if (!IsAlive || duration <= 0f) return;
+            CancelBasicAttack();
             stunUntil = Mathf.Max(stunUntil, Time.time + duration);
             anim?.PlayAction(HeroAnimation.Stun, duration, 0.06f, canCancelByMove: false);
         }
@@ -289,7 +363,8 @@ namespace Zachet.Gameplay
             CurrentHealth = Mathf.Max(0f, CurrentHealth - finalDamage);
             hitFlashTimer = 0.14f;
             ApplyHitFlash(1f);
-            if (CurrentHealth > 0f && finalDamage >= MaxHealth * 0.04f && Time.time >= nextHitAnimTime)
+            if (CurrentHealth > 0f && finalDamage >= MaxHealth * 0.04f && Time.time >= nextHitAnimTime &&
+                !(team == UnitTeam.Player && attackPhase == AttackPhase.Windup))
             {
                 nextHitAnimTime = Time.time + 0.45f;
                 anim?.PlayHitReaction();
@@ -302,26 +377,52 @@ namespace Zachet.Gameplay
             return finalDamage;
         }
 
+        public void CancelBasicAttack()
+        {
+            if (attackPhase == AttackPhase.None) return;
+            attackPhase = AttackPhase.None;
+            swingTarget = null;
+            anim?.CancelAction();
+        }
+
         public bool TryBasicAttack(GameplayUnit target)
         {
             if (!IsControllable || !target || !target.IsAlive || target == this) return false;
             Vector3 diff = target.transform.position - transform.position;
             diff.y = 0f;
             float reach = attackRange + collisionRadius + target.collisionRadius;
-            if (diff.magnitude > reach + 0.15f) return false;
+            if (diff.magnitude > reach + 0.25f) return false;
 
-            if (motor) motor.TurnToward(diff, Time.deltaTime * 2f);
-            if (Time.time < nextAttackTime) return true;
+            float angleLeft = motor ? motor.TurnToward(diff, Time.deltaTime * 2.8f) : 0f;
+            if (attackPhase == AttackPhase.Windup)
+            {
+                swingTarget = target;
+                return true;
+            }
+            if (Time.time < nextAttackTime || angleLeft > 40f) return true;
 
-            nextAttackTime = Time.time + AttackInterval;
-            anim?.PlayAction(HeroAnimation.AttackSwing, Mathf.Min(0.45f, AttackInterval * 0.7f), 0.06f);
-            var dmg = new DamageInfo(BasicAttackDamage, DamageType.Physical, this, "Атака", canBeEvaded: true);
-            target.TakeDamage(dmg);
+            float interval = AttackInterval;
+            float attackPoint = Mathf.Clamp(interval * 0.30f, 0.16f, 0.32f);
+            float backswing = Mathf.Clamp(interval * 0.28f, 0.14f, 0.28f);
+            float totalSwing = attackPoint + backswing;
+            float playbackSpeed = Mathf.Clamp(0.65f / totalSwing, 0.9f, 2.2f);
+
+            attackPhase = AttackPhase.Windup;
+            swingTarget = target;
+            attackStartTime = Time.time;
+            attackImpactTime = Time.time + attackPoint;
+            attackBackswingEndTime = Time.time + totalSwing;
+
+            string swingState = (attackComboIndex++ % 2 == 0)
+                ? HeroAnimation.AttackSwing
+                : HeroAnimation.AttackSwingAlt;
+            anim?.PlayAction(swingState, totalSwing, 0.05f, canCancelByMove: true, playbackSpeed: playbackSpeed);
             return true;
         }
 
         public void AttachToHook(MeatHookAbility hook)
         {
+            CancelBasicAttack();
             HookedBy = hook;
             anim?.PlayAction(HeroAnimation.Hooked, 4f, 0.06f);
         }
@@ -345,6 +446,7 @@ namespace Zachet.Gameplay
         void Die(GameplayUnit killer)
         {
             if (!IsAlive) return;
+            CancelBasicAttack();
             IsAlive = false;
             CurrentHealth = 0f;
             HookedBy = null;
@@ -352,7 +454,7 @@ namespace Zachet.Gameplay
             anim?.PlayDeath(defeatPose: team == UnitTeam.Player);
             AnyUnitKilled?.Invoke(this, killer);
 
-            if (team != UnitTeam.Player)
+            if (team != UnitTeam.Player && !GetComponent<CorpseLootContainer>())
                 Destroy(gameObject, 2.4f);
         }
 

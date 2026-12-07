@@ -67,14 +67,19 @@ namespace Zachet.Gameplay
     public sealed class HeroLoadout : MonoBehaviour
     {
         public const int AbilitySlotCount = 4; // 2 Actives (Q, E) followed by 2 Passives - never overlaps WASD!
-        public const int ItemSlotCount = 6;    // 1..6
+        public const int ItemSlotCount = 7;    // 1..7
+        public const int MaxShopUpgradeLevel = 3;
 
         public AbilitySlotData[] abilities = new AbilitySlotData[AbilitySlotCount];
         public ItemSlotData[] items = new ItemSlotData[ItemSlotCount];
         public readonly List<JunkStack> junkBag = new List<JunkStack>();
 
         public int Gold { get; private set; } = 120;
+        public int Silver { get; private set; }
+        public int Copper { get; private set; }
         public int FleshHeapKills => fleshHeapKills;
+        public int VitalityUpgradeLevel { get; private set; }
+        public int WeaponUpgradeLevel { get; private set; }
 
         GameplayUnit unit;
         MeatHookAbility hook;
@@ -109,6 +114,8 @@ namespace Zachet.Gameplay
 
         public void InitializeDefaultStrengthKit()
         {
+            VitalityUpgradeLevel = 0;
+            WeaponUpgradeLevel = 0;
             // ACTIVES FIRST (slots 0, 1), PASSIVES NEXT (slots 2, 3)
             abilities = new[]
             {
@@ -185,6 +192,30 @@ namespace Zachet.Gameplay
             Gold += amount;
         }
 
+        public void AddCurrency(int gold, int silver, int copper)
+        {
+            if (copper > 0) Copper += copper;
+            if (Copper >= 100)
+            {
+                Silver += Copper / 100;
+                Copper %= 100;
+            }
+            if (silver > 0) Silver += silver;
+            if (Silver >= 100)
+            {
+                Gold += Silver / 100;
+                Silver %= 100;
+            }
+            if (gold > 0) Gold += gold;
+        }
+
+        public void SetCurrency(int gold, int silver, int copper)
+        {
+            Gold = Mathf.Max(0, gold);
+            Silver = Mathf.Clamp(silver, 0, 99);
+            Copper = Mathf.Clamp(copper, 0, 99);
+        }
+
         public bool TrySpendGold(int amount)
         {
             if (amount <= 0) return true;
@@ -246,37 +277,62 @@ namespace Zachet.Gameplay
             return earned;
         }
 
-        public bool TryAddItem(ItemSlotData newItem, out int slotIndex)
+        public int FindItemDestination(string itemId, bool stackable)
         {
-            slotIndex = -1;
-            if (newItem == null || items == null) return false;
-
-            // Stack consumables with the same id if already carried
-            if (newItem.isConsumable)
-            {
-                for (int i = 0; i < items.Length; i++)
-                {
-                    if (items[i] != null && items[i].hasItem && items[i].id == newItem.id)
-                    {
-                        items[i].charges += Mathf.Max(1, newItem.charges);
-                        slotIndex = i;
-                        return true;
-                    }
-                }
-            }
-
+            if (items == null) return -1;
+            int firstEmpty = -1;
             for (int i = 0; i < items.Length; i++)
             {
-                if (items[i] == null || !items[i].hasItem)
+                var existing = items[i];
+                if (existing == null || !existing.hasItem)
                 {
-                    newItem.hotkey = GameplayKeybinds.ItemLabel(i);
-                    items[i] = newItem;
-                    slotIndex = i;
-                    RecomputeBonuses();
-                    return true;
+                    if (firstEmpty < 0) firstEmpty = i;
                 }
+                else if (stackable && existing.isConsumable && existing.id == itemId)
+                    return i;
             }
-            return false;
+            return firstEmpty;
+        }
+
+        public bool TryAddItem(ItemSlotData newItem, out int slotIndex)
+        {
+            slotIndex = newItem == null ? -1 : FindItemDestination(newItem.id, newItem.isConsumable);
+            if (slotIndex < 0) return false;
+
+            var existing = items[slotIndex];
+            if (existing != null && existing.hasItem)
+                existing.charges += Mathf.Max(1, newItem.charges);
+            else
+            {
+                newItem.hotkey = GameplayKeybinds.ItemLabel(slotIndex);
+                items[slotIndex] = newItem;
+                RecomputeBonuses();
+            }
+            return true;
+        }
+
+        public int GetShopUpgradeLevel(ShopUpgrade upgrade) => upgrade switch
+        {
+            ShopUpgrade.Vitality => VitalityUpgradeLevel,
+            ShopUpgrade.Weapon => WeaponUpgradeLevel,
+            _ => 0
+        };
+
+        public bool TryUpgrade(ShopUpgrade upgrade)
+        {
+            switch (upgrade)
+            {
+                case ShopUpgrade.Vitality when VitalityUpgradeLevel < MaxShopUpgradeLevel:
+                    VitalityUpgradeLevel++;
+                    break;
+                case ShopUpgrade.Weapon when WeaponUpgradeLevel < MaxShopUpgradeLevel:
+                    WeaponUpgradeLevel++;
+                    break;
+                default:
+                    return false;
+            }
+            RecomputeBonuses();
+            return true;
         }
 
         public void SetFleshHeapKills(int kills)
@@ -290,7 +346,9 @@ namespace Zachet.Gameplay
         public void RestoreFromSave(GameSaveData save)
         {
             if (save == null) return;
-            SetGold(save.gold);
+            SetCurrency(save.gold, save.silver, save.copper);
+            VitalityUpgradeLevel = Mathf.Clamp(save.vitalityUpgradeLevel, 0, MaxShopUpgradeLevel);
+            WeaponUpgradeLevel = Mathf.Clamp(save.weaponUpgradeLevel, 0, MaxShopUpgradeLevel);
             SetFleshHeapKills(save.fleshHeapKills);
 
             for (int i = 0; i < ItemSlotCount; i++)
@@ -374,6 +432,8 @@ namespace Zachet.Gameplay
             unit.bonusStrength = strBonus;
             unit.bonusAgility = agiBonus;
             unit.bonusIntelligence = intBonus;
+            unit.bonusFlatHealth = VitalityUpgradeLevel * 120f;
+            unit.bonusAttackDamage = WeaponUpgradeLevel * 12f;
             unit.bonusFlatMana = flatMana;
             unit.bonusArmor = armorBonus;
             unit.bonusMagicResistancePercent = magicResBonus;
@@ -446,6 +506,7 @@ namespace Zachet.Gameplay
         public bool CastPointAbility(int index, Vector3 worldPoint)
         {
             if (!CanActivateAbility(index)) return false;
+            unit?.CancelBasicAttack();
             if (index == 0 && hook)
                 return hook.TryCast(worldPoint);
             return false;
@@ -481,6 +542,7 @@ namespace Zachet.Gameplay
             if (!CanActivateItem(index)) return false;
             var it = items[index];
             if (!unit.SpendMana(it.manaCost)) return false;
+            unit.CancelBasicAttack();
 
             // Overwhelming Blink: leap up to castRange and slam nearby enemies for Physical damage (base + Strength!)
             Vector3 toTarget = worldPoint - transform.position;

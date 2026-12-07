@@ -14,6 +14,8 @@ namespace Zachet.Gameplay
         public const string HookEndAlt = "EndHookPudgeDendy";
         public const string Hooked = "PopadaniePudge";
         public const string AttackSwing = "HookStartPudgeDendy";
+        public const string AttackSwingAlt = "StartHookPudge";
+        public const string AttackFollowThrough = "EndHookPudgeDendy";
         public const string Stun = "Pudge_Stun";
         public const string Death = "Death_HookPudge_pudge1_End_HookPudge";
         public const string Defeat = "PorojeniePudge";
@@ -30,10 +32,12 @@ namespace Zachet.Gameplay
         string current;
         float lockedUntil;
         bool actionUninterruptible;
+        float actionPlaybackSpeed = 1f;
         bool isDead;
         int runVariant;
 
         public RuntimeAnimatorController ActiveController => animator ? animator.runtimeAnimatorController : null;
+        public bool IsActionLocked => Time.time < lockedUntil && actionUninterruptible;
 
         void Awake()
         {
@@ -105,19 +109,28 @@ namespace Zachet.Gameplay
             current = target;
             lockedUntil = 0f;
             actionUninterruptible = false;
+            actionPlaybackSpeed = 1f;
         }
 
-        public void PlayAction(string state, float lockSeconds, float fade = 0.08f, bool canCancelByMove = false)
+        public void PlayAction(string state, float lockSeconds, float fade = 0.08f, bool canCancelByMove = false, float playbackSpeed = 1f)
         {
             if (isDead && state != Death && state != Defeat) return;
             if (!animator || !animator.runtimeAnimatorController) RefreshAnimator();
             string target = ResolveAvailableState(state);
             if (!animator || string.IsNullOrEmpty(target)) return;
-            animator.speed = 1f;
+            actionPlaybackSpeed = Mathf.Clamp(playbackSpeed, 0.4f, 3f);
+            animator.speed = actionPlaybackSpeed;
             animator.CrossFadeInFixedTime(target, fade, 0, 0f);
             current = target;
             lockedUntil = Time.time + Mathf.Max(0f, lockSeconds);
             actionUninterruptible = !canCancelByMove;
+        }
+
+        public void CancelAction()
+        {
+            if (isDead || actionUninterruptible) return;
+            lockedUntil = 0f;
+            actionPlaybackSpeed = 1f;
         }
 
         public void PlayHitReaction()
@@ -155,7 +168,7 @@ namespace Zachet.Gameplay
             bool moving = planarSpeed > 0.08f;
             if (Time.time < lockedUntil && (actionUninterruptible || !moving))
             {
-                if (animator) animator.speed = 1f;
+                if (animator) animator.speed = actionPlaybackSpeed;
                 return;
             }
 

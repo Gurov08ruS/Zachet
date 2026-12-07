@@ -20,13 +20,14 @@ namespace Zachet.Gameplay
         // Actives first (Q, E), optional extra active/utility slots (R, T) - never W!
         public static readonly Key[] AbilityKeys = { Key.Q, Key.E, Key.R, Key.T };
 
-        // Inventory item slots (1..6) - cleanly separated from WASD and abilities
+        // Inventory item slots (1..7) - cleanly separated from WASD and abilities
         public static readonly Key[] ItemKeys =
         {
-            Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.Digit6
+            Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.Digit6, Key.Digit7
         };
 
         public static readonly Key ShopKey = Key.G;
+        public static readonly Key InventoryKey = Key.B;
         public static readonly Key SaveKey = Key.F5;
         public static readonly Key TauntKey = Key.Y;
 
@@ -66,12 +67,14 @@ namespace Zachet.Gameplay
             Key.Digit4 => "4",
             Key.Digit5 => "5",
             Key.Digit6 => "6",
+            Key.Digit7 => "7",
             Key.Q => "Q",
             Key.E => "E",
             Key.R => "R",
             Key.T => "T",
             Key.F => "F",
             Key.G => "G",
+            Key.B => "B",
             Key.Y => "Y",
             Key.F5 => "F5",
             _ => key == Key.None ? "" : key.ToString()
@@ -111,6 +114,7 @@ namespace Zachet.Gameplay
             for (int i = 0; i < ItemKeys.Length; i++)
                 Check(GetItemKey(i), "Item_" + i, ref err);
             Check(ShopKey, "Shop", ref err);
+            Check(InventoryKey, "Inventory", ref err);
             Check(SaveKey, "Save", ref err);
             Check(TauntKey, "Taunt", ref err);
 

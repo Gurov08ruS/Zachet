@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -37,10 +38,13 @@ namespace Zachet.Gameplay
         // Queued Warcraft orders on the controllable hero
         GameplayUnit attackOrderTarget;
         WorldLootDrop lootOrderTarget;
+        CorpseLootContainer corpseLootOrderTarget;
         bool hasMoveOrder;
         bool isAttackMoveOrder;
         Vector3 moveOrderDestination;
         float statusClearTime;
+
+        public event Action<CorpseLootContainer> CorpseLootReached;
 
         // Ground visual rings & skill range indicators (3D world Meshes + LineRenderers, not UI)
         LineRenderer selectionRing;
@@ -68,6 +72,22 @@ namespace Zachet.Gameplay
         void Awake()
         {
             CreateWorldRings();
+        }
+
+        void OnEnable()
+        {
+            GameplayUnit.AnyBasicAttackImpact += OnAnyBasicAttackImpact;
+        }
+
+        void OnDisable()
+        {
+            GameplayUnit.AnyBasicAttackImpact -= OnAnyBasicAttackImpact;
+        }
+
+        void OnAnyBasicAttackImpact(GameplayUnit attacker, GameplayUnit target, float dealt)
+        {
+            if (attacker == playerHero && dealt > 0.001f && thirdPersonCamera)
+                thirdPersonCamera.AddTrauma(0.14f);
         }
 
         void OnDestroy()
@@ -269,6 +289,7 @@ namespace Zachet.Gameplay
             if (wasd.sqrMagnitude > 0.001f)
             {
                 ClearOrders();
+                hero.CancelBasicAttack();
                 Vector3 fwd = thirdPersonCamera ? thirdPersonCamera.PlanarForward : PlanarCameraForward();
                 Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
                 Vector3 moveDir = (fwd * wasd.y + right * wasd.x).normalized;
@@ -320,14 +341,22 @@ namespace Zachet.Gameplay
                     }
                     else
                     {
-                        var clickedLoot = WorldLootDrop.PickAtScreen(viewCamera, screenPos);
-                        if (clickedLoot)
+                        var clickedCorpse = CorpseLootContainer.PickAtScreen(viewCamera, screenPos);
+                        if (clickedCorpse && !clickedCorpse.IsEmpty)
                         {
-                            IssueLootOrder(clickedLoot);
+                            IssueCorpseLootOrder(clickedCorpse);
                         }
-                        else if (TryRaycastTerrain(screenPos, out Vector3 groundPt))
+                        else
                         {
-                            IssueMoveOrder(groundPt, attackMove: false);
+                            var clickedLoot = WorldLootDrop.PickAtScreen(viewCamera, screenPos);
+                            if (clickedLoot)
+                            {
+                                IssueLootOrder(clickedLoot);
+                            }
+                            else if (TryRaycastTerrain(screenPos, out Vector3 groundPt))
+                            {
+                                IssueMoveOrder(groundPt, attackMove: false);
+                            }
                         }
                     }
                 }
@@ -392,7 +421,18 @@ namespace Zachet.Gameplay
                     default:
                     {
                         var picked = PickUnitAtScreen(screenPos);
-                        SelectUnit(picked);
+                        if (picked)
+                        {
+                            SelectUnit(picked);
+                        }
+                        else
+                        {
+                            var clickedCorpse = CorpseLootContainer.PickAtScreen(viewCamera, screenPos);
+                            if (clickedCorpse && !clickedCorpse.IsEmpty)
+                                IssueCorpseLootOrder(clickedCorpse);
+                            else
+                                SelectUnit(null);
+                        }
                         break;
                     }
                 }
@@ -403,6 +443,7 @@ namespace Zachet.Gameplay
         {
             attackOrderTarget = target;
             lootOrderTarget = null;
+            corpseLootOrderTarget = null;
             hasMoveOrder = false;
             isAttackMoveOrder = false;
         }
@@ -411,6 +452,16 @@ namespace Zachet.Gameplay
         {
             attackOrderTarget = null;
             lootOrderTarget = drop;
+            corpseLootOrderTarget = null;
+            hasMoveOrder = false;
+            isAttackMoveOrder = false;
+        }
+
+        void IssueCorpseLootOrder(CorpseLootContainer corpse)
+        {
+            attackOrderTarget = null;
+            lootOrderTarget = null;
+            corpseLootOrderTarget = corpse;
             hasMoveOrder = false;
             isAttackMoveOrder = false;
         }
@@ -419,6 +470,7 @@ namespace Zachet.Gameplay
         {
             attackOrderTarget = null;
             lootOrderTarget = null;
+            corpseLootOrderTarget = null;
             hasMoveOrder = true;
             isAttackMoveOrder = attackMove;
             moveOrderDestination = destination;
@@ -428,6 +480,7 @@ namespace Zachet.Gameplay
         {
             attackOrderTarget = null;
             lootOrderTarget = null;
+            corpseLootOrderTarget = null;
             hasMoveOrder = false;
             isAttackMoveOrder = false;
         }
@@ -437,6 +490,30 @@ namespace Zachet.Gameplay
             if (!playerHero || !playerHero.IsControllable) return;
             var motor = playerHero.GetComponent<HeroMotor>();
             if (!motor || !motor.CanMove) return;
+
+            if (corpseLootOrderTarget)
+            {
+                if (corpseLootOrderTarget.IsEmpty)
+                {
+                    corpseLootOrderTarget = null;
+                    motor.SetMoveInput(Vector3.zero);
+                    return;
+                }
+                Vector3 toCorpse = corpseLootOrderTarget.transform.position - playerHero.transform.position;
+                toCorpse.y = 0f;
+                if (toCorpse.magnitude <= corpseLootOrderTarget.interactRadius)
+                {
+                    var reached = corpseLootOrderTarget;
+                    corpseLootOrderTarget = null;
+                    motor.SetMoveInput(Vector3.zero);
+                    CorpseLootReached?.Invoke(reached);
+                }
+                else
+                {
+                    motor.SetMoveInput(toCorpse.normalized);
+                }
+                return;
+            }
 
             if (lootOrderTarget)
             {

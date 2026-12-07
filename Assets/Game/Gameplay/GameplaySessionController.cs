@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using Zachet.Menu;
@@ -19,17 +20,20 @@ namespace Zachet.Gameplay
         public GameplayUnit PlayerHero { get; private set; }
         public int CurrentStage { get; private set; }
         public ShopMerchantState CurrentMerchant { get; private set; }
-        public bool IsShopOpen => hud && hud.shopPanel && hud.shopPanel.activeSelf;
+        public bool IsShopOpen { get; private set; }
+        public bool IsLootWindowOpen { get; private set; }
+        public bool IsInventoryOpen { get; private set; }
+        public CorpseLootContainer ActiveLootCorpse { get; private set; }
 
         readonly List<GameObject> spawnedEnemies = new List<GameObject>();
-        readonly List<GameObject> spawnedMerchants = new List<GameObject>();
-        readonly List<Material> merchantMaterials = new List<Material>();
+        int selectedInventoryIndex = -1;
         BiomeDefinition fallbackBiome;
         Sprite fallbackEnemyPortrait;
         float portalCooldownUntil;
         string lastCombatLog = "";
         float lastCombatLogUntil;
         bool gateShopPromptedThisStage;
+        float timeScaleBeforeShop;
         System.Random lootRng = new System.Random();
 
         static readonly Color NormalFrameTint = new Color(0.82f, 0.80f, 0.76f, 1f);
@@ -52,6 +56,10 @@ namespace Zachet.Gameplay
             GameplayUnit.AnyAttackEvaded -= OnAnyAttackEvaded;
             GameplayUnit.AnyUnitKilled -= OnAnyUnitKilled;
             WorldLootDrop.AnyLootPickedUp -= OnAnyLootPickedUp;
+            if (commandController) commandController.CorpseLootReached -= OnCorpseLootReached;
+            CloseShop();
+            CloseLootWindow();
+            CloseInventory();
         }
 
         void Start()
@@ -79,6 +87,15 @@ namespace Zachet.Gameplay
                 Debug.LogError("Gameplay keybind conflict: " + keyErr);
 
             SpawnPlayerHero();
+            if (commandController)
+            {
+                commandController.CorpseLootReached -= OnCorpseLootReached;
+                commandController.CorpseLootReached += OnCorpseLootReached;
+            }
+
+            if (hud && hud.shopPanel) hud.shopPanel.SetActive(false);
+            if (hud && hud.lootPanel) hud.lootPanel.SetActive(false);
+            if (hud && hud.inventoryPanel) hud.inventoryPanel.SetActive(false);
 
             if (!GameplaySaveSystem.SuppressPersistence && GameplaySaveSystem.TryLoad(out var saved))
             {
@@ -176,7 +193,8 @@ namespace Zachet.Gameplay
 
         public void StartNewRun()
         {
-            GameplaySaveSystem.DeleteSave();
+            if (!GameplaySaveSystem.SuppressPersistence)
+                GameplaySaveSystem.DeleteSave();
             CloseShop();
             CurrentStage = 0;
             if (PlayerHero)
@@ -214,6 +232,9 @@ namespace Zachet.Gameplay
 
             int seed = save.stageSeed != 0 ? save.stageSeed : (Guid.NewGuid().GetHashCode() & int.MaxValue);
             GenerateStage(Mathf.Max(1, save.currentStage), seed, save.biomeName, restorePlayerOnTransition: false);
+            if (save.purchasedShopOffers != null)
+                foreach (var offer in CurrentMerchant.offers)
+                    offer.purchased = !offer.repeatable && save.purchasedShopOffers.Contains(offer.itemId);
 
             if (PlayerHero)
             {
@@ -248,12 +269,14 @@ namespace Zachet.Gameplay
 
         void GenerateStage(int stageNumber, int seed, string forcedBiomeName, bool restorePlayerOnTransition)
         {
+            CloseLootWindow();
+            CloseInventory();
             for (int i = 0; i < spawnedEnemies.Count; i++)
                 if (spawnedEnemies[i]) Destroy(spawnedEnemies[i]);
             spawnedEnemies.Clear();
 
-            ClearMerchantProps();
             WorldLootDrop.ClearAll();
+            CorpseLootContainer.ClearAll();
 
             CurrentStage = Mathf.Max(1, stageNumber);
             gateShopPromptedThisStage = false;
@@ -290,7 +313,6 @@ namespace Zachet.Gameplay
 
             SpawnTransitionCreeps(rng);
             SpawnTransitionEnemies(rng);
-            SpawnBetweenLocationMerchants();
             portalCooldownUntil = Time.time + 2.5f;
 
             if (hud && hud.stageTitleLabel)
@@ -474,66 +496,6 @@ namespace Zachet.Gameplay
                 r.SetPropertyBlock(block);
         }
 
-        void SpawnBetweenLocationMerchants()
-        {
-            CreateMerchantStall("Лавка на привале (старт)", GameplayStageLandscape.StartZ + 11f, -6.2f);
-            CreateMerchantStall("Лавка перед вратами", GameplayStageLandscape.BossGateZ - 11f, 6.2f);
-        }
-
-        void CreateMerchantStall(string stallName, float z, float lateralOffset)
-        {
-            float x = stageLandscape.PathX(z) + lateralOffset;
-            float y = stageLandscape.Height(x, z);
-            var root = new GameObject(stallName);
-            root.transform.position = new Vector3(x, y, z);
-
-            var lit = Shader.Find("Universal Render Pipeline/Lit");
-            if (!lit) lit = Shader.Find("Standard");
-
-            Material woodMat = new Material(lit);
-            woodMat.SetColor("_BaseColor", new Color(0.32f, 0.21f, 0.13f, 1f));
-            woodMat.SetColor("_Color", new Color(0.32f, 0.21f, 0.13f, 1f));
-            merchantMaterials.Add(woodMat);
-
-            Material canopyMat = new Material(lit);
-            canopyMat.SetColor("_BaseColor", new Color(0.68f, 0.18f, 0.14f, 1f));
-            canopyMat.SetColor("_Color", new Color(0.68f, 0.18f, 0.14f, 1f));
-            merchantMaterials.Add(canopyMat);
-
-            var counter = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            Destroy(counter.GetComponent<Collider>());
-            counter.transform.SetParent(root.transform, false);
-            counter.transform.localPosition = new Vector3(0f, 0.6f, 0f);
-            counter.transform.localScale = new Vector3(2.8f, 1.2f, 1.3f);
-            counter.GetComponent<MeshRenderer>().sharedMaterial = woodMat;
-
-            var canopy = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            Destroy(canopy.GetComponent<Collider>());
-            canopy.transform.SetParent(root.transform, false);
-            canopy.transform.localPosition = new Vector3(0f, 2.65f, 0f);
-            canopy.transform.localScale = new Vector3(3.2f, 0.22f, 1.9f);
-            canopy.GetComponent<MeshRenderer>().sharedMaterial = canopyMat;
-
-            var keeper = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            Destroy(keeper.GetComponent<Collider>());
-            keeper.transform.SetParent(root.transform, false);
-            keeper.transform.localPosition = new Vector3(0f, 1.2f, -0.55f);
-            keeper.transform.localScale = new Vector3(0.7f, 0.9f, 0.7f);
-            keeper.GetComponent<MeshRenderer>().sharedMaterial = canopyMat;
-
-            spawnedMerchants.Add(root);
-        }
-
-        void ClearMerchantProps()
-        {
-            for (int i = 0; i < spawnedMerchants.Count; i++)
-                if (spawnedMerchants[i]) Destroy(spawnedMerchants[i]);
-            spawnedMerchants.Clear();
-            for (int i = 0; i < merchantMaterials.Count; i++)
-                if (merchantMaterials[i]) Destroy(merchantMaterials[i]);
-            merchantMaterials.Clear();
-        }
-
         void OnAnyDamageDealt(GameplayUnit victim, DamageInfo info, float finalDmg)
         {
             if (!victim) return;
@@ -562,17 +524,12 @@ namespace Zachet.Gameplay
         void OnAnyUnitKilled(GameplayUnit victim, GameplayUnit killer)
         {
             if (!victim || victim.team == UnitTeam.Player) return;
+            CorpseLootContainer.AttachToCorpse(victim, lootRng);
+        }
 
-            int minG = Mathf.Max(1, victim.goldRewardMin);
-            int maxG = Mathf.Max(minG, victim.goldRewardMax);
-            int goldDrop = lootRng.Next(minG, maxG + 1);
-            WorldLootDrop.SpawnGold(victim.transform.position, goldDrop, lootRng);
-
-            if (lootRng.NextDouble() <= victim.junkDropChance)
-            {
-                var junk = LootAndShopCatalog.PickRandomJunk(lootRng, victim.isCreep);
-                WorldLootDrop.SpawnJunk(victim.transform.position, junk, lootRng);
-            }
+        void OnCorpseLootReached(CorpseLootContainer corpse)
+        {
+            OpenLootWindow(corpse);
         }
 
         void OnAnyLootPickedUp(WorldLootDrop drop, GameplayUnit collector)
@@ -597,6 +554,10 @@ namespace Zachet.Gameplay
             {
                 if (IsShopOpen)
                     CloseShop();
+                else if (IsLootWindowOpen)
+                    CloseLootWindow();
+                else if (IsInventoryOpen)
+                    CloseInventory();
                 else if (commandController && commandController.CursorMode != CommandCursorMode.Normal)
                     commandController.CancelCursorTargeting();
                 else
@@ -607,8 +568,16 @@ namespace Zachet.Gameplay
             if (kb != null)
             {
                 if (kb[GameplayKeybinds.ShopKey].wasPressedThisFrame)
+                {
+                    bool wasOpen = IsShopOpen;
                     ToggleShop();
-                if (kb[GameplayKeybinds.SaveKey].wasPressedThisFrame)
+                    if (wasOpen || IsShopOpen) return;
+                }
+                if (!IsShopOpen && kb[GameplayKeybinds.InventoryKey].wasPressedThisFrame)
+                {
+                    ToggleInventory();
+                }
+                if (!IsShopOpen && kb[GameplayKeybinds.SaveKey].wasPressedThisFrame)
                     SaveCurrentProgress(silent: false);
                 if (PlayerHero && !PlayerHero.IsAlive && kb.enterKey.wasPressedThisFrame)
                 {
@@ -619,10 +588,27 @@ namespace Zachet.Gameplay
                 }
             }
 
+            if (IsShopOpen) return;
+
+            if (IsLootWindowOpen)
+            {
+                bool corpseInvalid = !ActiveLootCorpse || ActiveLootCorpse.IsEmpty;
+                bool tooFar = !corpseInvalid && PlayerHero && Vector2.Distance(
+                    new Vector2(PlayerHero.transform.position.x, PlayerHero.transform.position.z),
+                    new Vector2(ActiveLootCorpse.transform.position.x, ActiveLootCorpse.transform.position.z)) > 5.5f;
+                if (corpseInvalid || tooFar)
+                    CloseLootWindow();
+                else
+                    RefreshLootWindow();
+            }
+
+            if (IsInventoryOpen)
+                RefreshInventoryWindow();
+
             UpdateHoveredHudSlot();
 
             // Stepping into the Boss Gate portal opens between-locations shop once, then advances
-            if (!IsShopOpen && PlayerHero && PlayerHero.IsAlive && stageLandscape && Time.time >= portalCooldownUntil)
+            if (PlayerHero && PlayerHero.IsAlive && stageLandscape && Time.time >= portalCooldownUntil)
             {
                 Vector3 gate = stageLandscape.BossGatePosition;
                 float dist = Vector2.Distance(
@@ -635,6 +621,7 @@ namespace Zachet.Gameplay
                         gateShopPromptedThisStage = true;
                         portalCooldownUntil = Time.time + 2.5f;
                         OpenShop(fromPortal: true);
+                        return;
                     }
                     else
                     {
@@ -690,6 +677,9 @@ namespace Zachet.Gameplay
         {
             if (!hud) return;
 
+            bool nearMerchant = CanVisitMerchant;
+            if (hud.shopButton) hud.shopButton.interactable = nearMerchant;
+
             // Status hint & Damage breakdown log
             if (hud.statusHintLabel)
             {
@@ -701,6 +691,10 @@ namespace Zachet.Gameplay
                 {
                     hud.statusHintLabel.text = commandController.StatusMessage;
                 }
+                else if (nearMerchant)
+                {
+                    hud.statusHintLabel.text = "[G] Торговать в лавке";
+                }
                 else if (commandController && commandController.SelectedUnit == null)
                 {
                     hud.statusHintLabel.text = "Герой не выбран · ЛКМ по герою или F1 / Пробел для выбора";
@@ -708,13 +702,21 @@ namespace Zachet.Gameplay
                 else
                 {
                     hud.statusHintLabel.text =
-                        "WASD / ПКМ — движение · [F] — атака · [Q] Хук · [E] Зловоние · [1-6] предметы · [G] Лавка · [F5] Сохранить";
+                        "WASD / ПКМ — движение · [F] — атака · [Q] Хук · [E] Зловоние · [1-7] предметы · [B] Мешочек";
                 }
             }
 
-            if (hud.goldAndJunkLabel && PlayerHero && PlayerHero.TryGetComponent<HeroLoadout>(out var playerLoadout))
+            if (PlayerHero && PlayerHero.TryGetComponent<HeroLoadout>(out var playerLoadout))
             {
-                hud.goldAndJunkLabel.text = $"Золото: {playerLoadout.Gold}   Трофеи: {playerLoadout.TotalJunkCount()}";
+                if (hud.goldAndJunkLabel)
+                    hud.goldAndJunkLabel.text = $"Золото: {playerLoadout.Gold}   Серебро: {playerLoadout.Silver}   Медь: {playerLoadout.Copper}   Мешочек: {playerLoadout.TotalJunkCount()}";
+                if (hud.bagCountLabel)
+                {
+                    int bagTotal = playerLoadout.TotalJunkCount();
+                    hud.bagCountLabel.text = bagTotal > 0 ? bagTotal.ToString() : "";
+                }
+                if (hud.bagBorderImage)
+                    hud.bagBorderImage.color = IsInventoryOpen ? ActiveHighlightTint : ItemBorderPalette.Gold;
             }
 
             if (hud.combatLogLabel)
@@ -789,15 +791,13 @@ namespace Zachet.Gameplay
                 for (int i = 0; i < hud.itemSlots.Length; i++)
                     RefreshItemSlot(hud.itemSlots[i], barOwner, barUnit, i, controllable);
             }
-
-            if (IsShopOpen)
-                RefreshShopPanel();
         }
 
         static void RefreshAttackSlot(ActionSlotView slot, bool isTargeting, bool interactable)
         {
             if (slot.button) slot.button.interactable = interactable;
             if (slot.frame) slot.frame.color = isTargeting ? ActiveHighlightTint : NormalFrameTint;
+            if (slot.borderImage) slot.borderImage.color = isTargeting ? ItemBorderPalette.SelectedHighlight : ItemBorderPalette.Strength;
             if (slot.highlightOutline) slot.highlightOutline.enabled = isTargeting;
             if (slot.cooldownOverlay) slot.cooldownOverlay.fillAmount = 0f;
             if (slot.cooldownLabel) slot.cooldownLabel.text = "";
@@ -843,6 +843,8 @@ namespace Zachet.Gameplay
                                ab.isToggledOn);
             if (slot.frame)
                 slot.frame.color = isSelected ? ActiveHighlightTint : (ab.isPassive ? PassiveFrameTint : NormalFrameTint);
+            if (slot.borderImage)
+                slot.borderImage.color = isSelected ? ItemBorderPalette.SelectedHighlight : ItemBorderPalette.GetAbilityBorderColor(ab);
             if (slot.highlightOutline)
                 slot.highlightOutline.enabled = isSelected;
             if (slot.button)
@@ -861,6 +863,7 @@ namespace Zachet.Gameplay
                 if (slot.cooldownLabel) slot.cooldownLabel.text = "";
                 if (slot.manaOrStackLabel) slot.manaOrStackLabel.text = "";
                 if (slot.frame) slot.frame.color = new Color(0.55f, 0.53f, 0.50f, 0.85f);
+                if (slot.borderImage) slot.borderImage.color = ItemBorderPalette.Empty;
                 if (slot.highlightOutline) slot.highlightOutline.enabled = false;
                 if (slot.button) slot.button.interactable = false;
                 return;
@@ -892,151 +895,262 @@ namespace Zachet.Gameplay
             bool isSelected = controllable && commandController.CursorMode == CommandCursorMode.ItemTarget && commandController.PendingSlotIndex == index;
             if (slot.frame)
                 slot.frame.color = isSelected ? ActiveHighlightTint : (isUsable ? NormalFrameTint : PassiveFrameTint);
+            if (slot.borderImage)
+                slot.borderImage.color = isSelected ? ItemBorderPalette.SelectedHighlight : ItemBorderPalette.GetItemBorderColor(it);
             if (slot.highlightOutline)
                 slot.highlightOutline.enabled = isSelected;
             if (slot.button)
                 slot.button.interactable = controllable && isUsable;
         }
 
-        public void OpenShop(bool fromPortal = false)
+        bool CanVisitMerchant => PlayerHero && PlayerHero.IsAlive && stageLandscape &&
+            stageLandscape.IsNearMerchant(PlayerHero.transform.position);
+
+        void OpenShop(bool fromPortal = false)
         {
-            if (CurrentMerchant == null)
-                CurrentMerchant = LootAndShopCatalog.GenerateMerchant(Mathf.Max(1, CurrentStage), Environment.TickCount);
+            if (IsShopOpen || !hud || !hud.shopPanel || CurrentMerchant == null || !PlayerHero || !PlayerHero.IsAlive)
+                return;
+            if (!fromPortal && !CanVisitMerchant)
+            {
+                SetCombatLog("Подойдите к лавке, чтобы начать торговлю.", "#FFE074");
+                return;
+            }
+
             if (commandController)
             {
                 commandController.CancelCursorTargeting();
+                commandController.HoveredAbilitySlot = -1;
+                commandController.HoveredItemSlot = -1;
                 commandController.InputBlockedByModal = true;
             }
-            if (hud && hud.shopPanel)
-            {
-                hud.shopPanel.SetActive(true);
-                if (hud.shopNextStageButton)
-                    hud.shopNextStageButton.gameObject.SetActive(true);
-                RefreshShopPanel();
-            }
+
+            timeScaleBeforeShop = Time.timeScale;
+            Time.timeScale = 0f;
+            IsShopOpen = true;
+            hud.shopBackground.interactable = false;
+            hud.shopNextStageButton.gameObject.SetActive(fromPortal);
+            hud.shopFeedbackLabel.text = "";
+            hud.shopPanel.SetActive(true);
+            RefreshShopPanel();
+            if (EventSystem.current)
+                EventSystem.current.SetSelectedGameObject(hud.shopCloseButton.gameObject);
         }
 
         public void CloseShop()
         {
-            if (hud && hud.shopPanel)
-                hud.shopPanel.SetActive(false);
+            if (!IsShopOpen) return;
+
+            if (EventSystem.current)
+                EventSystem.current.SetSelectedGameObject(null);
+            IsShopOpen = false;
+            if (hud && hud.shopPanel) hud.shopPanel.SetActive(false);
+            if (hud && hud.shopBackground) hud.shopBackground.interactable = true;
             if (commandController)
                 commandController.InputBlockedByModal = false;
+            Time.timeScale = timeScaleBeforeShop;
         }
 
         public void ToggleShop()
         {
             if (IsShopOpen) CloseShop();
-            else OpenShop(false);
+            else OpenShop();
+        }
+
+        public void OpenLootWindow(CorpseLootContainer corpse)
+        {
+            if (!hud || !hud.lootPanel || !corpse || corpse.IsEmpty || !PlayerHero || !PlayerHero.IsAlive) return;
+            ActiveLootCorpse = corpse;
+            IsLootWindowOpen = true;
+            hud.lootPanel.SetActive(true);
+            RefreshLootWindow();
+        }
+
+        public void CloseLootWindow()
+        {
+            IsLootWindowOpen = false;
+            ActiveLootCorpse = null;
+            if (hud && hud.lootPanel) hud.lootPanel.SetActive(false);
+        }
+
+        void RefreshLootWindow()
+        {
+            if (!hud || !hud.lootPanel || !ActiveLootCorpse) return;
+            if (hud.lootTitleLabel)
+                hud.lootTitleLabel.text = $"Добыча: {ActiveLootCorpse.corpseName}";
+            if (hud.lootAllButton)
+                hud.lootAllButton.interactable = !ActiveLootCorpse.IsEmpty;
+
+            if (hud.lootRows == null) return;
+            for (int i = 0; i < hud.lootRows.Length; i++)
+            {
+                var row = hud.lootRows[i];
+                bool hasEntry = i < ActiveLootCorpse.entries.Count;
+                if (row.root) row.root.SetActive(hasEntry);
+                if (!hasEntry) continue;
+
+                var e = ActiveLootCorpse.entries[i];
+                if (row.icon)
+                {
+                    row.icon.sprite = e.icon;
+                    row.icon.enabled = e.icon != null;
+                    row.icon.preserveAspect = true;
+                }
+                if (row.borderImage)
+                    row.borderImage.color = e.borderColor;
+                if (row.nameLabel)
+                    row.nameLabel.text = e.title;
+                if (row.countLabel)
+                    row.countLabel.text = e.amount > 1 ? $"x{e.amount}" : "1";
+                if (row.button)
+                    row.button.interactable = true;
+            }
+        }
+
+        public bool LootSingleSlot(int index)
+        {
+            if (!IsLootWindowOpen || !ActiveLootCorpse || !PlayerHero || !PlayerHero.TryGetComponent<HeroLoadout>(out var loadout))
+                return false;
+            var taken = ActiveLootCorpse.TakeEntry(index, loadout);
+            if (taken == null) return false;
+
+            string hex = taken.kind == LootEntryKind.Gold ? "#FFE074" : (taken.kind == LootEntryKind.Silver ? "#D8E4F0" : "#E8A064");
+            SetCombatLog($"Получено: {taken.title} x{taken.amount}", hex);
+            if (ActiveLootCorpse.IsEmpty)
+                CloseLootWindow();
+            else
+                RefreshLootWindow();
+            return true;
+        }
+
+        public int LootAllFromActiveCorpse()
+        {
+            if (!IsLootWindowOpen || !ActiveLootCorpse || !PlayerHero || !PlayerHero.TryGetComponent<HeroLoadout>(out var loadout))
+                return 0;
+            int taken = ActiveLootCorpse.TakeAll(loadout);
+            if (taken > 0)
+                SetCombatLog($"Собрана вся добыча ({taken} поз.)", "#FFE074");
+            CloseLootWindow();
+            return taken;
+        }
+
+        public void ToggleInventory()
+        {
+            if (IsInventoryOpen) CloseInventory();
+            else OpenInventory();
+        }
+
+        public void OpenInventory()
+        {
+            if (!hud || !hud.inventoryPanel || !PlayerHero || !PlayerHero.IsAlive) return;
+            IsInventoryOpen = true;
+            hud.inventoryPanel.SetActive(true);
+            RefreshInventoryWindow();
+        }
+
+        public void CloseInventory()
+        {
+            IsInventoryOpen = false;
+            selectedInventoryIndex = -1;
+            if (hud && hud.inventoryPanel) hud.inventoryPanel.SetActive(false);
+        }
+
+        void RefreshInventoryWindow()
+        {
+            if (!hud || !hud.inventoryPanel || !PlayerHero || !PlayerHero.TryGetComponent<HeroLoadout>(out var loadout)) return;
+            if (hud.inventoryTitleLabel)
+                hud.inventoryTitleLabel.text = $"Мешочек героя ({loadout.TotalJunkCount()} предм.)";
+            if (hud.invGoldLabel) hud.invGoldLabel.text = loadout.Gold.ToString();
+            if (hud.invSilverLabel) hud.invSilverLabel.text = loadout.Silver.ToString();
+            if (hud.invCopperLabel) hud.invCopperLabel.text = loadout.Copper.ToString();
+
+            if (hud.inventorySlots == null) return;
+            for (int i = 0; i < hud.inventorySlots.Length; i++)
+            {
+                var slot = hud.inventorySlots[i];
+                bool hasStack = i < loadout.junkBag.Count && loadout.junkBag[i] != null && loadout.junkBag[i].count > 0;
+                if (!hasStack)
+                {
+                    if (slot.icon) { slot.icon.sprite = null; slot.icon.color = EmptySlotIconTint; }
+                    if (slot.countLabel) slot.countLabel.text = "";
+                    if (slot.borderImage) slot.borderImage.color = i == selectedInventoryIndex ? ItemBorderPalette.SelectedHighlight : ItemBorderPalette.Empty;
+                    if (slot.button) slot.button.interactable = false;
+                    continue;
+                }
+
+                var stack = loadout.junkBag[i];
+                var def = LootAndShopCatalog.GetJunk(stack.id);
+                if (slot.icon)
+                {
+                    slot.icon.sprite = def != null ? def.Icon : null;
+                    slot.icon.color = slot.icon.sprite ? Color.white : EmptySlotIconTint;
+                    slot.icon.preserveAspect = true;
+                }
+                if (slot.countLabel)
+                    slot.countLabel.text = "x" + stack.count;
+                if (slot.borderImage)
+                    slot.borderImage.color = i == selectedInventoryIndex
+                        ? ItemBorderPalette.SelectedHighlight
+                        : ItemBorderPalette.GetJunkBorderColor(def);
+                if (slot.button) slot.button.interactable = true;
+            }
+
+            if (hud.inventorySelectedInfoLabel)
+            {
+                if (selectedInventoryIndex >= 0 && selectedInventoryIndex < loadout.junkBag.Count)
+                {
+                    var st = loadout.junkBag[selectedInventoryIndex];
+                    var def = LootAndShopCatalog.GetJunk(st.id);
+                    hud.inventorySelectedInfoLabel.text = def != null
+                        ? $"{def.title} (x{st.count}) · Базовая цена: {def.baseSellPrice} зол."
+                        : "";
+                }
+                else
+                {
+                    hud.inventorySelectedInfoLabel.text = loadout.junkBag.Count > 0
+                        ? "Выберите предмет, чтобы узнать его стоимость у торговца."
+                        : "Мешочек пуст. Убивайте существ и собирайте трофеи.";
+                }
+            }
+        }
+
+        public void SelectInventorySlot(int index)
+        {
+            selectedInventoryIndex = index;
+            RefreshInventoryWindow();
         }
 
         void RefreshShopPanel()
         {
-            if (!hud || !hud.shopPanel || CurrentMerchant == null) return;
-            var loadout = PlayerHero ? PlayerHero.GetComponent<HeroLoadout>() : null;
-            int gold = loadout ? loadout.Gold : 0;
-
-            if (hud.shopTitleLabel)
-                hud.shopTitleLabel.text = $"Лавка между локациями · {CurrentMerchant.merchantName} (Этап {CurrentStage})";
-            if (hud.shopGoldLabel)
-                hud.shopGoldLabel.text = $"Золото: {gold}";
-            if (hud.shopJunkPolicyLabel)
-                hud.shopJunkPolicyLabel.text = CurrentMerchant.DescribeJunkPolicy();
-
-            if (hud.shopJunkBagLabel)
-            {
-                if (loadout == null || loadout.TotalJunkCount() == 0)
-                {
-                    hud.shopJunkBagLabel.text = "Трофеи в сумке: пусто";
-                }
-                else
-                {
-                    var parts = new List<string>();
-                    int sellableSum = 0;
-                    for (int i = 0; i < loadout.junkBag.Count; i++)
-                    {
-                        var st = loadout.junkBag[i];
-                        var def = LootAndShopCatalog.GetJunk(st.id);
-                        if (def == null || st.count <= 0) continue;
-                        int price = CurrentMerchant.GetSellPrice(def);
-                        string tag = price > 0 ? $"{price}з" : "не берёт";
-                        parts.Add($"{def.title} x{st.count} ({tag})");
-                        if (price > 0) sellableSum += price * st.count;
-                    }
-                    hud.shopJunkBagLabel.text = "Трофеи: " + string.Join(", ", parts) + (sellableSum > 0 ? $"  [+{sellableSum}з]" : "");
-                }
-            }
-
-            if (hud.sellJunkButton)
-            {
-                int sellableGold = 0;
-                if (loadout != null && CurrentMerchant.acceptsJunk)
-                {
-                    for (int i = 0; i < loadout.junkBag.Count; i++)
-                    {
-                        var st = loadout.junkBag[i];
-                        var def = LootAndShopCatalog.GetJunk(st.id);
-                        int p = CurrentMerchant.GetSellPrice(def);
-                        if (p > 0) sellableGold += p * st.count;
-                    }
-                }
-                hud.sellJunkButton.interactable = sellableGold > 0;
-                if (hud.sellJunkButtonLabel)
-                {
-                    hud.sellJunkButtonLabel.text = !CurrentMerchant.acceptsJunk
-                        ? "Скупка закрыта"
-                        : (sellableGold > 0 ? $"Продать трофеи (+{sellableGold}з)" : "Нет подходящих трофеев");
-                }
-            }
-
-            if (hud.shopOffers != null)
-            {
-                for (int i = 0; i < hud.shopOffers.Length; i++)
-                {
-                    var slot = hud.shopOffers[i];
-                    bool hasOffer = i < CurrentMerchant.offers.Count;
-                    if (slot.root) slot.root.SetActive(hasOffer);
-                    if (!hasOffer) continue;
-
-                    var offer = CurrentMerchant.offers[i];
-                    if (slot.titleLabel) slot.titleLabel.text = offer.title;
-                    if (slot.descriptionLabel) slot.descriptionLabel.text = offer.description;
-                    if (slot.priceLabel) slot.priceLabel.text = offer.purchased ? "Куплено" : $"{offer.price} золота";
-                    if (slot.icon)
-                    {
-                        var sp = string.IsNullOrEmpty(offer.iconResource) ? null : Resources.Load<Sprite>(offer.iconResource);
-                        slot.icon.sprite = sp;
-                        slot.icon.enabled = sp != null;
-                    }
-                    if (slot.buyButton)
-                        slot.buyButton.interactable = !offer.purchased && gold >= offer.price;
-                }
-            }
+            var loadout = PlayerHero.GetComponent<HeroLoadout>();
+            hud.RefreshShop(CurrentMerchant, loadout, CurrentStage);
         }
 
         public bool BuyShopOffer(int index)
         {
-            if (CurrentMerchant == null || !PlayerHero || index < 0 || index >= CurrentMerchant.offers.Count) return false;
+            if (!IsShopOpen || !PlayerHero || !PlayerHero.IsAlive || index < 0 || index >= CurrentMerchant.offers.Count)
+                return false;
             var offer = CurrentMerchant.offers[index];
-            if (offer.purchased) return false;
-
             var loadout = PlayerHero.GetComponent<HeroLoadout>();
-            if (!loadout || loadout.Gold < offer.price)
+            string unavailable = offer.UnavailableReason(loadout, out int price);
+            if (unavailable != null)
             {
-                SetCombatLog("Недостаточно золота для покупки", "#E87A54");
+                hud.shopFeedbackLabel.text = unavailable;
                 return false;
             }
 
-            var item = LootAndShopCatalog.CreateItemById(offer.itemId);
-            if (item == null || !loadout.TryAddItem(item, out _))
+            if (!loadout.TrySpendGold(price)) return false;
+            bool granted = offer.upgrade != ShopUpgrade.None
+                ? loadout.TryUpgrade(offer.upgrade)
+                : loadout.TryAddItem(LootAndShopCatalog.CreateItemById(offer.itemId), out _);
+            if (!granted)
             {
-                SetCombatLog("Инвентарь полон (6/6 слотов занято)", "#E87A54");
+                loadout.AddGold(price);
+                hud.shopFeedbackLabel.text = "Покупка не удалась.";
                 return false;
             }
 
-            loadout.TrySpendGold(offer.price);
-            offer.purchased = true;
-            SetCombatLog($"Куплено: {offer.title} (-{offer.price}з)", "#FFE074");
+            offer.purchased = !offer.repeatable;
+            hud.shopFeedbackLabel.text = $"Куплено: {offer.title} · -{price} золота";
             if (!GameplaySaveSystem.SuppressPersistence)
                 SaveCurrentProgress(silent: true);
             RefreshShopPanel();
@@ -1045,22 +1159,14 @@ namespace Zachet.Gameplay
 
         public int SellJunkAtMerchant()
         {
-            if (CurrentMerchant == null || !PlayerHero) return 0;
+            if (!IsShopOpen || !PlayerHero || !PlayerHero.IsAlive) return 0;
             var loadout = PlayerHero.GetComponent<HeroLoadout>();
-            if (!loadout) return 0;
-
             int earned = loadout.SellMatchingJunk(CurrentMerchant, out int soldCount);
             if (earned > 0)
             {
-                SetCombatLog($"Продано трофеев: {soldCount} шт. (+{earned} золота)", "#FFE074");
+                hud.shopFeedbackLabel.text = $"Продано трофеев: {soldCount} · +{earned} золота";
                 if (!GameplaySaveSystem.SuppressPersistence)
                     SaveCurrentProgress(silent: true);
-            }
-            else
-            {
-                SetCombatLog(CurrentMerchant.acceptsJunk
-                    ? "Нет трофеев, которые интересуют этого торговца"
-                    : "Этот торговец не покупает трофейный мусор", "#E87A54");
             }
             RefreshShopPanel();
             return earned;
@@ -1091,15 +1197,54 @@ namespace Zachet.Gameplay
         public void OnItem3Clicked() => commandController?.ActivateItemSlot(3);
         public void OnItem4Clicked() => commandController?.ActivateItemSlot(4);
         public void OnItem5Clicked() => commandController?.ActivateItemSlot(5);
+        public void OnItem6Clicked() => commandController?.ActivateItemSlot(6);
+
+        public void OnBagToggleClicked() => ToggleInventory();
+        public void OnInventoryCloseClicked() => CloseInventory();
+        public void OnLootAllClicked() => LootAllFromActiveCorpse();
+        public void OnLootCloseClicked() => CloseLootWindow();
+        public void OnLootSlot0Clicked() => LootSingleSlot(0);
+        public void OnLootSlot1Clicked() => LootSingleSlot(1);
+        public void OnLootSlot2Clicked() => LootSingleSlot(2);
+        public void OnLootSlot3Clicked() => LootSingleSlot(3);
+        public void OnLootSlot4Clicked() => LootSingleSlot(4);
+        public void OnLootSlot5Clicked() => LootSingleSlot(5);
+
+        public void OnInventorySlot0Clicked() => SelectInventorySlot(0);
+        public void OnInventorySlot1Clicked() => SelectInventorySlot(1);
+        public void OnInventorySlot2Clicked() => SelectInventorySlot(2);
+        public void OnInventorySlot3Clicked() => SelectInventorySlot(3);
+        public void OnInventorySlot4Clicked() => SelectInventorySlot(4);
+        public void OnInventorySlot5Clicked() => SelectInventorySlot(5);
+        public void OnInventorySlot6Clicked() => SelectInventorySlot(6);
+        public void OnInventorySlot7Clicked() => SelectInventorySlot(7);
+        public void OnInventorySlot8Clicked() => SelectInventorySlot(8);
+        public void OnInventorySlot9Clicked() => SelectInventorySlot(9);
+        public void OnInventorySlot10Clicked() => SelectInventorySlot(10);
+        public void OnInventorySlot11Clicked() => SelectInventorySlot(11);
+        public void OnInventorySlot12Clicked() => SelectInventorySlot(12);
+        public void OnInventorySlot13Clicked() => SelectInventorySlot(13);
+        public void OnInventorySlot14Clicked() => SelectInventorySlot(14);
+        public void OnInventorySlot15Clicked() => SelectInventorySlot(15);
+        public void OnInventorySlot16Clicked() => SelectInventorySlot(16);
+        public void OnInventorySlot17Clicked() => SelectInventorySlot(17);
+        public void OnInventorySlot18Clicked() => SelectInventorySlot(18);
+        public void OnInventorySlot19Clicked() => SelectInventorySlot(19);
 
         public void OnShopToggleClicked() => ToggleShop();
         public void OnShopCloseClicked() => CloseShop();
-        public void OnShopNextStageClicked() => AdvanceToNextTransition();
+        public void OnShopNextStageClicked()
+        {
+            if (IsShopOpen && hud.shopNextStageButton.gameObject.activeSelf)
+                AdvanceToNextTransition();
+        }
         public void OnSellJunkClicked() => SellJunkAtMerchant();
         public void OnShopBuy0Clicked() => BuyShopOffer(0);
         public void OnShopBuy1Clicked() => BuyShopOffer(1);
         public void OnShopBuy2Clicked() => BuyShopOffer(2);
         public void OnShopBuy3Clicked() => BuyShopOffer(3);
+        public void OnShopBuy4Clicked() => BuyShopOffer(4);
+        public void OnShopBuy5Clicked() => BuyShopOffer(5);
         public void OnSaveGameClicked() => SaveCurrentProgress(silent: false);
         public void OnNewRunClicked() => StartNewRun();
 
@@ -1112,8 +1257,8 @@ namespace Zachet.Gameplay
 
         void OnDestroy()
         {
-            ClearMerchantProps();
             WorldLootDrop.ClearAll();
+            CorpseLootContainer.ClearAll();
             if (fallbackBiome) Destroy(fallbackBiome);
         }
     }

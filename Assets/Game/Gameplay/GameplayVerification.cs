@@ -5,6 +5,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace Zachet.Gameplay
 {
@@ -20,6 +23,8 @@ namespace Zachet.Gameplay
         {
             var arg = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--verify-gameplay="));
             if (arg == null) return;
+            GameplaySaveSystem.SuppressPersistence = true;
+            Application.runInBackground = true;
             new GameObject("Gameplay verification").AddComponent<GameplayVerification>().output = arg.Substring("--verify-gameplay=".Length);
         }
 
@@ -39,7 +44,6 @@ namespace Zachet.Gameplay
         IEnumerator Start()
         {
             Directory.CreateDirectory(output);
-            GameplaySaveSystem.SuppressPersistence = true;
             GameplaySessionController session = null;
             float deadline = Time.realtimeSinceStartup + 40f;
             while (!(session = FindAnyObjectByType<GameplaySessionController>()) || !session.PlayerHero)
@@ -147,18 +151,27 @@ namespace Zachet.Gameplay
             Check(GameplaySaveSystem.Save(snap, tmpSave), "Save written");
             Check(GameplaySaveSystem.TryLoad(out var loadedSave, tmpSave) && loadedSave.currentStage == snap.currentStage && loadedSave.gold == snap.gold, "Save loaded and verified");
 
-            // HUD: portrait panel only with selection, buttons route to hero
+            // HUD: portrait panel only with selection, 7 item slots, bag button, preserveAspect
             var hud = session.hud;
             Check(hud.selectedUnitPanel.activeSelf, "Selected hero panel visible when hero selected");
+            Check(HeroLoadout.ItemSlotCount == 7 && hud.itemSlots != null && hud.itemSlots.Length == 7, "7 item slots on action bar");
+            Check(hud.bagButton != null && hud.lootPanel != null && hud.inventoryPanel != null, "Bag button, Loot Window, and Inventory Window authored");
+            Check(hud.itemSlots[0].icon.preserveAspect && hud.lootRows[0].icon.preserveAspect && hud.inventorySlots[0].icon.preserveAspect,
+                "All slot icons preserveAspect");
             yield return Capture("01-start");
 
             // Movement
             var motor = hero.GetComponent<HeroMotor>();
+            session.commandController.enabled = false;
             Vector3 p0 = hero.transform.position;
-            motor.SetMoveInput(hero.transform.forward);
+            const float roadOffset = 6f;
+            float roadX = session.stageLandscape.PathX(p0.z - roadOffset);
+            motor.SetMoveInput(new Vector3(roadX - p0.x, 0f, -roadOffset).normalized);
             yield return new WaitForSeconds(1.5f);
             motor.SetMoveInput(Vector3.zero);
-            Check(Vector3.Distance(p0, hero.transform.position) > 2f, "Hero moves");
+            session.commandController.enabled = true;
+            float movedDistance = Vector3.Distance(p0, hero.transform.position);
+            Check(movedDistance > 2f, $"Hero moves ({movedDistance:0.0} m)");
             Check(Mathf.Abs(hero.transform.position.y - GameplayStageLandscape.Instance.Height(hero.transform.position.x, hero.transform.position.z)) < 0.05f, "Hero stays on terrain");
             yield return Capture("02-moved");
 
@@ -185,6 +198,52 @@ namespace Zachet.Gameplay
                 while (hook.IsBusy && Time.time < t) yield return null;
                 Check(!hook.IsBusy && !enemy.IsHooked, "Hook finished, enemy released");
                 Check(Vector3.Distance(enemy.transform.position, hero.transform.position) < 4f, "Enemy pulled to hero");
+
+                // Melee basic attack windup -> impact -> corpse loot + white sparkles -> Loot Window -> Bag Inventory
+                float enemyHpBeforeMelee = enemy.CurrentHealth;
+                Check(hero.TryBasicAttack(enemy), "Melee basic attack windup started");
+                float meleeWait = Time.time + 1.2f;
+                while (enemy.IsAlive && enemy.CurrentHealth >= enemyHpBeforeMelee && Time.time < meleeWait)
+                    yield return null;
+                Check(enemy.CurrentHealth < enemyHpBeforeMelee, "Melee basic attack dealt damage after windup");
+
+                // Finish enemy off to test CorpseLootContainer + white sparkles
+                if (enemy.IsAlive)
+                    enemy.TakeDamage(new DamageInfo(enemy.CurrentHealth + 50f, DamageType.Pure, hero, "TestFinisher"));
+                yield return null;
+
+                var corpse = enemy.GetComponent<CorpseLootContainer>();
+                Check(corpse != null && !corpse.IsEmpty, "Slain enemy has CorpseLootContainer");
+                Check(corpse != null && corpse.SparkleParticles != null && corpse.SparkleParticles.isPlaying,
+                    "Corpse has active bright white sparkle ParticleSystem");
+
+                session.OpenLootWindow(corpse);
+                yield return null;
+                Check(session.IsLootWindowOpen && hud.lootPanel.activeSelf, "Loot window opens for slain corpse");
+                yield return Capture("08-corpse-loot");
+
+                int entriesBefore = corpse.entries.Count;
+                int goldBeforeLoot = loadout.Gold;
+                int silverBeforeLoot = loadout.Silver;
+                int copperBeforeLoot = loadout.Copper;
+                int junkBeforeLoot = loadout.TotalJunkCount();
+                Check(session.LootSingleSlot(0), "Loot single slot works");
+                if (entriesBefore > 1)
+                    Check(session.LootAllFromActiveCorpse() > 0, "Loot All takes remaining entries");
+                yield return null;
+                Check(!session.IsLootWindowOpen && corpse.IsEmpty, "Loot window closes when corpse emptied");
+                Check(corpse.SparkleParticles == null || !corpse.SparkleParticles.isEmitting, "Sparkles stop emitting after looting");
+                bool gainedLoot = loadout.Gold > goldBeforeLoot || loadout.Silver > silverBeforeLoot ||
+                                  loadout.Copper > copperBeforeLoot || loadout.TotalJunkCount() > junkBeforeLoot;
+                Check(gainedLoot, "Looted currency/junk transferred to HeroLoadout");
+
+                hud.bagButton.onClick.Invoke();
+                yield return null;
+                Check(session.IsInventoryOpen && hud.inventoryPanel.activeSelf, "Bag button opens full Inventory window");
+                yield return Capture("09-inventory-bag");
+                hud.inventoryCloseButton.onClick.Invoke();
+                yield return null;
+                Check(!session.IsInventoryOpen && !hud.inventoryPanel.activeSelf, "Inventory closes cleanly");
             }
 
             // Rot toggle & item
@@ -206,11 +265,21 @@ namespace Zachet.Gameplay
             yield return Capture("04-attack-mode");
             session.commandController.CancelCursorTargeting();
 
-            // Next transition
+            yield return VerifyShop(session, loadout);
+
+            // Continue from the gate's shop screen using its serialized button.
             int stage = session.CurrentStage;
-            session.AdvanceToNextTransition();
-            yield return new WaitForSeconds(1f);
+            hero.transform.position = session.stageLandscape.BossGatePosition;
+            yield return null;
+            yield return null;
+            Check(session.IsShopOpen && hud.shopNextStageButton.gameObject.activeInHierarchy, "Gate opens the shop with a continue button");
+            hud.shopNextStageButton.onClick.Invoke();
+            yield return new WaitForSecondsRealtime(1f);
             Check(session.CurrentStage == stage + 1, "Next transition generated");
+            Check(!session.IsShopOpen && Time.timeScale == 1f && session.CurrentMerchant.offers.All(offer => !offer.purchased),
+                "Next stage closes the shop and restocks offers");
+            Check(loadout.VitalityUpgradeLevel == 1 && loadout.WeaponUpgradeLevel == 1, "Upgrades carry into the next stage");
+            session.CloseShop();
             var trees = GameObject.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None).Count(r => r.name.Contains("tree") || r.name.Contains("LOD0"));
             checks.Add("INFO tree renderers: " + trees);
             yield return Capture("05-next-stage");
@@ -218,12 +287,123 @@ namespace Zachet.Gameplay
             Finish(null);
         }
 
+        IEnumerator VerifyShop(GameplaySessionController session, HeroLoadout loadout)
+        {
+            var hero = session.PlayerHero;
+            var hud = session.hud;
+            bool authored = hud.shopPanel && hud.shopButton && hud.shopOffers != null && hud.shopOffers.Length == 6;
+            Check(authored, "Shop, HUD entry, and six offers are authored in the gameplay scene");
+            if (!authored) yield break;
+
+            var stage = session.stageLandscape;
+            Check(stage.GetComponentsInChildren<MeshRenderer>().Count(r => r.sharedMaterial && r.sharedMaterial.name == "Weathered Stall") == 2,
+                "Both merchant stalls render the imported model");
+            hero.transform.position = stage.StartSpawnPosition;
+            session.ToggleShop();
+            Check(!session.IsShopOpen, "Shop rejects opening far from a stall");
+
+            var stall = stage.GetMerchantPosition(false);
+            Check(Mathf.Approximately(stage.Height(stall.x - 1.6f, stall.z - 3.2f), stall.y) &&
+                Mathf.Approximately(stage.Height(stall.x + 1.6f, stall.z + 3.2f), stall.y), "Stall footprint sits on level ground");
+            hero.transform.position = new Vector3(stage.PathX(stall.z), stage.Height(stage.PathX(stall.z), stall.z), stall.z);
+            session.thirdPersonCamera.yaw = -75f;
+            session.thirdPersonCamera.distance = 16f;
+            session.thirdPersonCamera.pitch = 19f;
+            session.thirdPersonCamera.SnapToTarget();
+            yield return Capture("05-stall");
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            keyboard.MakeCurrent();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(GameplayKeybinds.ShopKey));
+            yield return null;
+            yield return null;
+            Check(session.IsShopOpen && Time.timeScale == 0f && session.commandController.InputBlockedByModal,
+                "G near the stall opens the shop and pauses gameplay");
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+            Check(!hud.shopNextStageButton.gameObject.activeSelf && !hud.nextTransitionButton.IsInteractable(),
+                "Regular trading leaves the stage transition and background buttons unavailable");
+
+            loadout.SetGold(0);
+            Check(!session.BuyShopOffer(0) && loadout.Gold == 0, "Insufficient gold prevents a purchase");
+            loadout.SetGold(1050);
+            loadout.AddJunk("fang");
+            session.CurrentMerchant.acceptsJunk = true;
+            session.CurrentMerchant.acceptsAllJunk = true;
+            hud.shopCloseButton.onClick.Invoke();
+            hud.shopButton.onClick.Invoke();
+            Canvas.ForceUpdateCanvases();
+            Check(hud.shopOffers.All(slot => ((RectTransform)slot.root.transform).rect.size.x > 0f &&
+                ((RectTransform)slot.root.transform).rect.size.y > 0f), "Every offer has a laid-out card");
+            var potionButton = hud.shopOffers[0].buyButton;
+            var potionRect = (RectTransform)potionButton.transform;
+            var eventSystem = EventSystem.current;
+            var pointer = new PointerEventData(eventSystem)
+            {
+                position = RectTransformUtility.WorldToScreenPoint(null, potionRect.TransformPoint(potionRect.rect.center)),
+                button = PointerEventData.InputButton.Left
+            };
+            var hits = new List<RaycastResult>();
+            eventSystem.RaycastAll(pointer, hits);
+            Check(hits.Count > 0 && hits[0].gameObject == potionButton.gameObject, "Potion buy button receives pointer input");
+            yield return Capture("06-shop");
+
+            int goldBefore = loadout.Gold;
+            hud.sellJunkButton.onClick.Invoke();
+            Check(loadout.Gold > goldBefore && loadout.TotalJunkCount() == 0, "Shop sells accepted trophies");
+            goldBefore = loadout.Gold;
+            var offer = session.CurrentMerchant.offers[0];
+            ExecuteEvents.Execute(potionButton.gameObject, pointer, ExecuteEvents.pointerClickHandler);
+            potionButton.onClick.Invoke();
+            int potionSlot = loadout.FindItemDestination(offer.itemId, true);
+            Check(loadout.Gold == goldBefore - 2 * offer.price && potionSlot >= 0 &&
+                loadout.items[potionSlot].charges == 4 && !offer.purchased, "Potions can be bought repeatedly and stack");
+
+            var passive = session.CurrentMerchant.offers[1];
+            hud.shopOffers[1].buyButton.onClick.Invoke();
+            Check(passive.purchased && loadout.items.Any(item => item.hasItem && item.id == passive.itemId) &&
+                !session.BuyShopOffer(1), "Passive item enters inventory and has one purchase per stage");
+            // Fill 7th item slot (index 6) with offer 2, then offer 3 must fail on full 7-slot inventory
+            hud.shopOffers[2].buyButton.onClick.Invoke();
+            goldBefore = loadout.Gold;
+            Check(!session.BuyShopOffer(3) && loadout.Gold == goldBefore, "Full 7-slot inventory prevents paying for another passive");
+
+            float hpBefore = hero.MaxHealth;
+            float attackBefore = hero.BasicAttackDamage;
+            hud.shopOffers[4].buyButton.onClick.Invoke();
+            hud.shopOffers[5].buyButton.onClick.Invoke();
+            Check(hero.MaxHealth == hpBefore + 120f && hero.BasicAttackDamage == attackBefore + 12f,
+                "Upgrades apply their stats with a full inventory");
+            Check(!session.BuyShopOffer(4), "Upgrade is limited to one purchase per stage");
+            var snapshot = JsonUtility.FromJson<GameSaveData>(JsonUtility.ToJson(GameplaySaveSystem.Capture(session)));
+            Check(snapshot.vitalityUpgradeLevel == 1 && snapshot.weaponUpgradeLevel == 1 &&
+                snapshot.purchasedShopOffers.Contains(passive.itemId) && !snapshot.purchasedShopOffers.Contains(offer.itemId),
+                "Save records upgrades and purchased stock");
+            var legacy = JsonUtility.FromJson<GameSaveData>("{\"version\":1,\"currentStage\":1}");
+            Check(legacy.vitalityUpgradeLevel == 0 && legacy.weaponUpgradeLevel == 0, "Legacy saves start with zero upgrade levels");
+            loadout.RestoreFromSave(snapshot);
+            Check(hero.MaxHealth == hpBefore + 120f && hero.BasicAttackDamage == attackBefore + 12f,
+                "Restoring the loadout applies each upgrade once");
+            yield return Capture("07-shop-after-trade");
+
+            keyboard.MakeCurrent();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
+            yield return null;
+            yield return null;
+            InputSystem.RemoveDevice(keyboard);
+            Check(!session.IsShopOpen && Time.timeScale == 1f && !session.commandController.InputBlockedByModal &&
+                hud.nextTransitionButton.IsInteractable(), "Escape closes the shop and resumes gameplay");
+            if (session.IsShopOpen) hud.shopCloseButton.onClick.Invoke();
+            hero.RestoreVitals(hero.MaxHealth - 400f, hero.CurrentMana);
+            float woundedHealth = hero.CurrentHealth;
+            Check(potionSlot >= 0 && loadout.TriggerInstantItem(potionSlot) && hero.CurrentHealth == woundedHealth + 260f &&
+                loadout.items[potionSlot].charges == 3, "Using a purchased potion heals and consumes one charge");
+        }
+
         IEnumerator Capture(string name)
         {
-            yield return new WaitForEndOfFrame();
+            yield return null;
             ScreenCapture.CaptureScreenshot(Path.Combine(output, name + ".png"));
-            yield return null;
-            yield return null;
+            yield return new WaitForSecondsRealtime(0.1f);
         }
 
         void Finish(string err)
