@@ -111,6 +111,8 @@ namespace Zachet.Gameplay
         public Image invCopperIcon;
         public Button inventoryCloseButton;
         public InventorySlotView[] inventorySlots;
+        public InventorySlotView[] equipmentSlots;
+        public TMP_Text[] equipmentSlotLabels;
 
         [Header("Between-Locations Shop Panel")]
         public GameObject shopPanel;

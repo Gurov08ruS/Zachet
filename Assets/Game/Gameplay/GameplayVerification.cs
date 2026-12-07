@@ -156,8 +156,32 @@ namespace Zachet.Gameplay
             Check(hud.selectedUnitPanel.activeSelf, "Selected hero panel visible when hero selected");
             Check(HeroLoadout.ItemSlotCount == 7 && hud.itemSlots != null && hud.itemSlots.Length == 7, "7 item slots on action bar");
             Check(hud.bagButton != null && hud.lootPanel != null && hud.inventoryPanel != null, "Bag button, Loot Window, and Inventory Window authored");
-            Check(hud.itemSlots[0].icon.preserveAspect && hud.lootRows[0].icon.preserveAspect && hud.inventorySlots[0].icon.preserveAspect,
+            Check(hud.equipmentSlots != null && hud.equipmentSlots.Length == 4, "4 single-slot armor equipment slots authored");
+            Check(hud.itemSlots[0].icon.preserveAspect && hud.lootRows[0].icon.preserveAspect &&
+                  hud.inventorySlots[0].icon.preserveAspect && hud.equipmentSlots[0].icon.preserveAspect,
                 "All slot icons preserveAspect");
+            Check(loadout.items.All(it => it == null || !it.hasItem), "Hero starts with 0 items in quickbar");
+            Check(loadout.equipment.All(eq => eq == null || !eq.hasItem), "Hero starts with 0 armor equipped");
+            Check(session.stageLandscape.GrassTuftCount >= 1500, $"Dense grass spawned ({session.stageLandscape.GrassTuftCount} tufts)");
+            Check(session.stageLandscape.TryGetAnyTreeObstacle(out Vector3 treePos, out float treeRadius), "Tree solid obstacle registered");
+            Vector3 resolvedTree = session.stageLandscape.ResolveTreeAndRockCollisions(treePos, treePos + Vector3.forward * 4f, hero.collisionRadius);
+            float treePushDist = Vector2.Distance(new Vector2(resolvedTree.x, resolvedTree.z), new Vector2(treePos.x, treePos.z));
+            Check(treePushDist >= treeRadius + hero.collisionRadius - 0.02f, $"Tree collision pushes hero out ({treePushDist:0.2}m)");
+            Check(FindObjectsByType<CapsuleCollider>(FindObjectsSortMode.None).Length >= 20, "Trees have CapsuleColliders");
+
+            // 4 single-slot armor equipment (Helmet, Cuirass, Greaves, Boots)
+            float armorBeforeEq = hero.Armor;
+            float speedBeforeEq = hero.bonusMoveSpeedFraction;
+            Check(loadout.TryEquipItem(LootAndShopCatalog.CreateItemById("iron_helm"), out _), "Equipped Helmet");
+            Check(loadout.TryEquipItem(LootAndShopCatalog.CreateItemById("steel_cuirass"), out _), "Equipped Cuirass");
+            Check(loadout.TryEquipItem(LootAndShopCatalog.CreateItemById("chain_greaves"), out _), "Equipped Greaves");
+            Check(loadout.TryEquipItem(LootAndShopCatalog.CreateItemById("leather_boots"), out _), "Equipped Boots");
+            Check(hero.Armor > armorBeforeEq + 10f && hero.bonusMoveSpeedFraction >= speedBeforeEq + 0.09f, "Armor equipment bonuses applied");
+            Check(loadout.TryEquipItem(LootAndShopCatalog.CreateItemById("power_treads"), out var oldBoots) && oldBoots != null && oldBoots.id == "leather_boots",
+                "Equipping second Boots replaces single Boots slot");
+            Check(loadout.equipment.Count(eq => eq != null && eq.hasItem) == 4 && loadout.GetEquipped(EquipmentSlotType.Boots).id == "power_treads",
+                "Only 1 slot per armor type enforced");
+            loadout.InitializeDefaultStrengthKit();
             yield return Capture("01-start");
 
             // Movement
@@ -284,6 +308,14 @@ namespace Zachet.Gameplay
             checks.Add("INFO tree renderers: " + trees);
             yield return Capture("05-next-stage");
 
+            // Night street lighting check
+            session.stageLandscape.GenerateTransition(session.stageLandscape.Biome, 99911, session.CurrentStage, Menu.MenuTimeOfDay.Night);
+            hero.transform.position = session.stageLandscape.StartSpawnPosition;
+            session.thirdPersonCamera.SnapToTarget();
+            yield return null;
+            Check(session.stageLandscape.StreetLightCount >= 10, $"Night stage spawns outdoor streetlights ({session.stageLandscape.StreetLightCount})");
+            yield return Capture("10-night-lights");
+
             Finish(null);
         }
 
@@ -362,10 +394,13 @@ namespace Zachet.Gameplay
             hud.shopOffers[1].buyButton.onClick.Invoke();
             Check(passive.purchased && loadout.items.Any(item => item.hasItem && item.id == passive.itemId) &&
                 !session.BuyShopOffer(1), "Passive item enters inventory and has one purchase per stage");
-            // Fill 7th item slot (index 6) with offer 2, then offer 3 must fail on full 7-slot inventory
-            hud.shopOffers[2].buyButton.onClick.Invoke();
+            // Fill remaining empty quickbar slots, then verify non-armor offer 3 fails on full 7-slot inventory
+            while (loadout.FindItemDestination("ogre_axe", false) >= 0)
+                loadout.TryAddItem(LootAndShopCatalog.CreateItemById("ogre_axe"), out _);
             goldBefore = loadout.Gold;
-            Check(!session.BuyShopOffer(3) && loadout.Gold == goldBefore, "Full 7-slot inventory prevents paying for another passive");
+            Check(!session.BuyShopOffer(3) && loadout.Gold == goldBefore, "Full 7-slot inventory prevents paying for another non-armor item");
+            // Armor offer 2 equips into its dedicated equipment slot even when quickbar is full
+            Check(session.BuyShopOffer(2), "Armor offer equips into dedicated slot even when 7-slot quickbar is full");
 
             float hpBefore = hero.MaxHealth;
             float attackBefore = hero.BasicAttackDamage;

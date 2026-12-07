@@ -184,12 +184,10 @@ namespace Zachet.Menu.Editor
             hud.itemSlots = new ActionSlotView[7];
             UnityAction[] itCallbacks = { session.OnItem0Clicked, session.OnItem1Clicked, session.OnItem2Clicked, session.OnItem3Clicked, session.OnItem4Clicked, session.OnItem5Clicked, session.OnItem6Clicked };
             string[] itKeys = { "1", "2", "3", "4", "5", "6", "7" };
-            string[] itIcons = { "ogre_axe.png", "overwhelming_blink.png", "arcane_boots.png", "sange.png", "", "", "" };
             for (int i = 0; i < 7; i++)
             {
-                Sprite sp = string.IsNullOrEmpty(itIcons[i]) ? null : AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + itIcons[i]);
                 hud.itemSlots[i] = BuildActionSlot(actionPanel, "Item " + i, 402f + i * 72f, -34f, 66f, itKeys[i],
-                    sp, slotBackdrop, slotBorder, bodyFont, itCallbacks[i]);
+                    null, slotBackdrop, slotBorder, bodyFont, itCallbacks[i]);
             }
 
             var bagSlot = BuildActionSlot(actionPanel, "Bag Pouch", 916f, -34f, 74f, "B",
@@ -483,11 +481,59 @@ namespace Zachet.Menu.Editor
             var panel = (GameObject)PrefabUtility.InstantiatePrefab(stonePrefab, canvas);
             panel.name = "Inventory Window";
             var panelRect = (RectTransform)panel.transform;
-            PlaceRect(panelRect, Center, new Vector2(0f, 24f), new Vector2(510f, 520f));
+            PlaceRect(panelRect, Center, new Vector2(0f, 24f), new Vector2(660f, 520f));
             hud.inventoryPanel = panel;
 
-            hud.inventoryTitleLabel = MakeLabel(panelRect, "Inventory Title", "Мешочек героя", TopLeft, TopLeft,
-                new Vector2(24f, -18f), new Vector2(360f, 32f), font, 23f, Gold, TextAlignmentOptions.Left);
+            hud.inventoryTitleLabel = MakeLabel(panelRect, "Inventory Title", "Мешочек и экипировка", TopLeft, TopLeft,
+                new Vector2(24f, -18f), new Vector2(520f, 32f), font, 23f, Gold, TextAlignmentOptions.Left);
+
+            // Left column: 4 single-slot armor equipment (Шлем, Кираса, Поножи, Сапоги)
+            MakeLabel(panelRect, "Equip Header", "ЭКИПИРОВКА", TopLeft, TopLeft,
+                new Vector2(24f, -54f), new Vector2(130f, 20f), font, 12.5f, Gold, TextAlignmentOptions.Left);
+
+            UnityAction[] eqCallbacks =
+            {
+                session.OnEquipSlot0Clicked, session.OnEquipSlot1Clicked,
+                session.OnEquipSlot2Clicked, session.OnEquipSlot3Clicked
+            };
+            string[] eqNames = { "Шлем", "Кираса", "Поножи", "Сапоги" };
+            hud.equipmentSlots = new InventorySlotView[4];
+            hud.equipmentSlotLabels = new TMP_Text[4];
+            for (int i = 0; i < 4; i++)
+            {
+                float y = -80f - i * 86f;
+                var frame = MakeImage(panelRect, "Equip Slot " + i, TopLeft, TopLeft, new Vector2(26f, y), new Vector2(74f, 74f),
+                    slotBackdrop, Color.white, true);
+                frame.raycastTarget = true;
+                var btn = frame.gameObject.AddComponent<Button>();
+                btn.targetGraphic = frame;
+                UnityEventTools.AddPersistentListener(btn.onClick, eqCallbacks[i]);
+
+                var icon = MakeImage(frame.rectTransform, "Icon", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    Vector2.zero, new Vector2(62f, 62f), null, new Color(1, 1, 1, 0), false);
+                icon.preserveAspect = true;
+
+                var border = MakeImage(frame.rectTransform, "Border", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    Vector2.zero, new Vector2(74f, 74f), slotBorder, ItemBorderPalette.Empty, true);
+                var countLbl = MakeLabel(frame.rectTransform, "Count", "", new Vector2(1f, 0f), new Vector2(1f, 0f),
+                    new Vector2(-6f, 4f), new Vector2(64f, 20f), font, 13f, Gold, TextAlignmentOptions.Right);
+
+                hud.equipmentSlots[i] = new InventorySlotView
+                {
+                    button = btn,
+                    frame = frame,
+                    borderImage = border,
+                    icon = icon,
+                    countLabel = countLbl
+                };
+
+                hud.equipmentSlotLabels[i] = MakeLabel(panelRect, "Equip Label " + i, eqNames[i], TopLeft, TopLeft,
+                    new Vector2(106f, y - 24f), new Vector2(72f, 24f), font, 14f, Muted, TextAlignmentOptions.Left);
+            }
+
+            // Right area: 5x4 bag grid of 20 slots
+            MakeLabel(panelRect, "Bag Header", "МЕШОЧЕК", TopLeft, TopLeft,
+                new Vector2(186f, -54f), new Vector2(220f, 20f), font, 12.5f, Gold, TextAlignmentOptions.Left);
 
             UnityAction[] invCallbacks =
             {
@@ -503,10 +549,10 @@ namespace Zachet.Menu.Editor
             {
                 int col = i % 5;
                 int row = i / 5;
-                float x = 28f + col * 92f;
-                float y = -64f - row * 86f;
+                float x = 186f + col * 90f;
+                float y = -80f - row * 86f;
 
-                var frame = MakeImage(panelRect, "Inv Slot " + i, TopLeft, TopLeft, new Vector2(x, y), new Vector2(80f, 80f),
+                var frame = MakeImage(panelRect, "Inv Slot " + i, TopLeft, TopLeft, new Vector2(x, y), new Vector2(78f, 78f),
                     slotBackdrop, Color.white, true);
                 frame.raycastTarget = true;
                 var btn = frame.gameObject.AddComponent<Button>();
@@ -514,13 +560,13 @@ namespace Zachet.Menu.Editor
                 UnityEventTools.AddPersistentListener(btn.onClick, invCallbacks[i]);
 
                 var icon = MakeImage(frame.rectTransform, "Icon", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                    Vector2.zero, new Vector2(68f, 68f), null, new Color(1, 1, 1, 0), false);
+                    Vector2.zero, new Vector2(66f, 66f), null, new Color(1, 1, 1, 0), false);
                 icon.preserveAspect = true;
 
                 var border = MakeImage(frame.rectTransform, "Border", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                    Vector2.zero, new Vector2(80f, 80f), slotBorder, ItemBorderPalette.Empty, true);
+                    Vector2.zero, new Vector2(78f, 78f), slotBorder, ItemBorderPalette.Empty, true);
                 var countLbl = MakeLabel(frame.rectTransform, "Count", "", new Vector2(1f, 0f), new Vector2(1f, 0f),
-                    new Vector2(-6f, 4f), new Vector2(68f, 22f), font, 14f, Gold, TextAlignmentOptions.Right);
+                    new Vector2(-6f, 4f), new Vector2(66f, 22f), font, 14f, Gold, TextAlignmentOptions.Right);
 
                 hud.inventorySlots[i] = new InventorySlotView
                 {
@@ -533,29 +579,29 @@ namespace Zachet.Menu.Editor
             }
 
             hud.inventorySelectedInfoLabel = MakeLabel(panelRect, "Selected Info", "", Vector2.zero, Vector2.zero,
-                new Vector2(28f, 70f), new Vector2(454f, 34f), font, 15.5f, ShopBody, TextAlignmentOptions.Left);
+                new Vector2(26f, 66f), new Vector2(608f, 30f), font, 15.5f, ShopBody, TextAlignmentOptions.Left);
 
             // Currency bar (Gold / Silver / Copper)
             hud.invGoldIcon = MakeImage(panelRect, "Gold Coin Icon", Vector2.zero, Vector2.zero,
-                new Vector2(28f, 22f), new Vector2(30f, 30f), AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "coin_gold.png"), Color.white, false);
+                new Vector2(26f, 20f), new Vector2(30f, 30f), AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "coin_gold.png"), Color.white, false);
             hud.invGoldIcon.preserveAspect = true;
             hud.invGoldLabel = MakeLabel(panelRect, "Gold Value", "0", Vector2.zero, Vector2.zero,
-                new Vector2(64f, 22f), new Vector2(64f, 30f), font, 18f, ItemBorderPalette.Gold, TextAlignmentOptions.Left);
+                new Vector2(62f, 20f), new Vector2(64f, 30f), font, 18f, ItemBorderPalette.Gold, TextAlignmentOptions.Left);
 
             hud.invSilverIcon = MakeImage(panelRect, "Silver Coin Icon", Vector2.zero, Vector2.zero,
-                new Vector2(132f, 22f), new Vector2(30f, 30f), AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "coin_silver.png"), Color.white, false);
+                new Vector2(132f, 20f), new Vector2(30f, 30f), AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "coin_silver.png"), Color.white, false);
             hud.invSilverIcon.preserveAspect = true;
             hud.invSilverLabel = MakeLabel(panelRect, "Silver Value", "0", Vector2.zero, Vector2.zero,
-                new Vector2(168f, 22f), new Vector2(56f, 30f), font, 18f, ItemBorderPalette.Silver, TextAlignmentOptions.Left);
+                new Vector2(168f, 20f), new Vector2(56f, 30f), font, 18f, ItemBorderPalette.Silver, TextAlignmentOptions.Left);
 
             hud.invCopperIcon = MakeImage(panelRect, "Copper Coin Icon", Vector2.zero, Vector2.zero,
-                new Vector2(228f, 22f), new Vector2(30f, 30f), AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "coin_copper.png"), Color.white, false);
+                new Vector2(232f, 20f), new Vector2(30f, 30f), AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "coin_copper.png"), Color.white, false);
             hud.invCopperIcon.preserveAspect = true;
             hud.invCopperLabel = MakeLabel(panelRect, "Copper Value", "0", Vector2.zero, Vector2.zero,
-                new Vector2(264f, 22f), new Vector2(56f, 30f), font, 18f, ItemBorderPalette.Copper, TextAlignmentOptions.Left);
+                new Vector2(268f, 20f), new Vector2(56f, 30f), font, 18f, ItemBorderPalette.Copper, TextAlignmentOptions.Left);
 
             hud.inventoryCloseButton = PlaceShopButton(buttonPrefab, panelRect, "Close Inventory", "Закрыть [B]", BottomRight,
-                new Vector2(-24f, 18f), new Vector2(154f, 40f), font, session.OnInventoryCloseClicked);
+                new Vector2(-24f, 16f), new Vector2(154f, 40f), font, session.OnInventoryCloseClicked);
             panel.SetActive(false);
         }
 

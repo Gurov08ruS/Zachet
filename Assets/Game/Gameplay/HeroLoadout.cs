@@ -39,6 +39,7 @@ namespace Zachet.Gameplay
         public string title;
         public string hotkey;
         public bool hasItem;
+        public EquipmentSlotType equipSlot;
         public SlotTargetingMode targeting;
         public DamageType damageType;
         public float baseDamage;
@@ -68,10 +69,12 @@ namespace Zachet.Gameplay
     {
         public const int AbilitySlotCount = 4; // 2 Actives (Q, E) followed by 2 Passives - never overlaps WASD!
         public const int ItemSlotCount = 7;    // 1..7
+        public const int EquipmentSlotCount = 4; // 0:Helmet, 1:Cuirass, 2:Greaves, 3:Boots
         public const int MaxShopUpgradeLevel = 3;
 
         public AbilitySlotData[] abilities = new AbilitySlotData[AbilitySlotCount];
         public ItemSlotData[] items = new ItemSlotData[ItemSlotCount];
+        public ItemSlotData[] equipment = new ItemSlotData[EquipmentSlotCount];
         public readonly List<JunkStack> junkBag = new List<JunkStack>();
 
         public int Gold { get; private set; } = 120;
@@ -176,11 +179,9 @@ namespace Zachet.Gameplay
             for (int i = 0; i < ItemSlotCount; i++)
                 items[i] = new ItemSlotData { hotkey = GameplayKeybinds.ItemLabel(i), hasItem = false };
 
-            // Starter items demonstrating attribute bonuses & +1 item damage per Strength; slots 5..6 left open for shop
-            items[0] = LootAndShopCatalog.CreateItemById("ogre_axe", GameplayKeybinds.ItemLabel(0));
-            items[1] = LootAndShopCatalog.CreateItemById("overwhelming_blink", GameplayKeybinds.ItemLabel(1));
-            items[2] = LootAndShopCatalog.CreateItemById("arcane_boots", GameplayKeybinds.ItemLabel(2));
-            items[3] = LootAndShopCatalog.CreateItemById("sange", GameplayKeybinds.ItemLabel(3));
+            equipment = new ItemSlotData[EquipmentSlotCount];
+            for (int i = 0; i < EquipmentSlotCount; i++)
+                equipment[i] = new ItemSlotData { equipSlot = (EquipmentSlotType)(i + 1), hasItem = false };
 
             RecomputeBonuses();
             if (unit) unit.InitializeVitals();
@@ -294,8 +295,45 @@ namespace Zachet.Gameplay
             return firstEmpty;
         }
 
+        public static int EquipmentSlotIndex(EquipmentSlotType slot) => slot switch
+        {
+            EquipmentSlotType.Helmet => 0,
+            EquipmentSlotType.Cuirass => 1,
+            EquipmentSlotType.Greaves => 2,
+            EquipmentSlotType.Boots => 3,
+            _ => -1
+        };
+
+        public ItemSlotData GetEquipped(EquipmentSlotType slot)
+        {
+            int idx = EquipmentSlotIndex(slot);
+            if (equipment == null || idx < 0 || idx >= equipment.Length) return null;
+            return equipment[idx];
+        }
+
+        public bool TryEquipItem(ItemSlotData armor, out ItemSlotData replaced)
+        {
+            replaced = null;
+            if (armor == null || !armor.hasItem) return false;
+            int idx = EquipmentSlotIndex(armor.equipSlot);
+            if (idx < 0) return false;
+            if (equipment == null || equipment.Length != EquipmentSlotCount)
+                equipment = new ItemSlotData[EquipmentSlotCount];
+
+            var prev = equipment[idx];
+            if (prev != null && prev.hasItem) replaced = prev;
+            armor.hotkey = "";
+            equipment[idx] = armor;
+            RecomputeBonuses();
+            return true;
+        }
+
         public bool TryAddItem(ItemSlotData newItem, out int slotIndex)
         {
+            slotIndex = -1;
+            if (newItem != null && newItem.equipSlot != EquipmentSlotType.None)
+                return TryEquipItem(newItem, out _);
+
             slotIndex = newItem == null ? -1 : FindItemDestination(newItem.id, newItem.isConsumable);
             if (slotIndex < 0) return false;
 
@@ -354,6 +392,9 @@ namespace Zachet.Gameplay
             for (int i = 0; i < ItemSlotCount; i++)
                 items[i] = new ItemSlotData { hotkey = GameplayKeybinds.ItemLabel(i), hasItem = false };
 
+            for (int i = 0; i < EquipmentSlotCount; i++)
+                equipment[i] = new ItemSlotData { equipSlot = (EquipmentSlotType)(i + 1), hasItem = false };
+
             if (save.items != null)
             {
                 for (int i = 0; i < save.items.Count; i++)
@@ -365,6 +406,18 @@ namespace Zachet.Gameplay
                     if (created.isConsumable && entry.charges > 0)
                         created.charges = entry.charges;
                     items[entry.slotIndex] = created;
+                }
+            }
+
+            if (save.equipment != null)
+            {
+                for (int i = 0; i < save.equipment.Count; i++)
+                {
+                    var entry = save.equipment[i];
+                    if (entry == null || entry.slotIndex < 0 || entry.slotIndex >= EquipmentSlotCount) continue;
+                    var created = LootAndShopCatalog.CreateItemById(entry.itemId);
+                    if (created != null && created.equipSlot != EquipmentSlotType.None)
+                        equipment[entry.slotIndex] = created;
                 }
             }
 
@@ -426,6 +479,23 @@ namespace Zachet.Gameplay
                     if (it.bonusEvasionPercent > 0f)
                         evasionBonus = CombatRules.CombineEvasionPercent(evasionBonus, it.bonusEvasionPercent);
                     moveSpeedFrac += it.bonusMoveSpeedFraction;
+                }
+            }
+
+            if (equipment != null)
+            {
+                for (int i = 0; i < equipment.Length; i++)
+                {
+                    var eq = equipment[i];
+                    if (eq == null || !eq.hasItem) continue;
+                    strBonus += eq.bonusStrength;
+                    agiBonus += eq.bonusAgility;
+                    intBonus += eq.bonusIntelligence;
+                    flatMana += eq.bonusFlatMana;
+                    armorBonus += eq.bonusArmor;
+                    if (eq.bonusEvasionPercent > 0f)
+                        evasionBonus = CombatRules.CombineEvasionPercent(evasionBonus, eq.bonusEvasionPercent);
+                    moveSpeedFrac += eq.bonusMoveSpeedFraction;
                 }
             }
 

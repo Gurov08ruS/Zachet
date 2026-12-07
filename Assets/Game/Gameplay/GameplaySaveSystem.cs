@@ -36,6 +36,7 @@ namespace Zachet.Gameplay
         public float posZ;
         public float rotY;
         public List<SavedItemEntry> items = new List<SavedItemEntry>();
+        public List<SavedItemEntry> equipment = new List<SavedItemEntry>();
         public List<JunkStack> junk = new List<JunkStack>();
         public List<string> purchasedShopOffers = new List<string>();
     }
@@ -159,6 +160,21 @@ namespace Zachet.Gameplay
                     var stack = loadout.junkBag[i];
                     if (stack == null || stack.count <= 0 || string.IsNullOrEmpty(stack.id)) continue;
                     data.junk.Add(new JunkStack { id = stack.id, count = stack.count });
+                }
+
+                if (loadout.equipment != null)
+                {
+                    for (int i = 0; i < loadout.equipment.Length; i++)
+                    {
+                        var eq = loadout.equipment[i];
+                        if (eq == null || !eq.hasItem || string.IsNullOrEmpty(eq.id)) continue;
+                        data.equipment.Add(new SavedItemEntry
+                        {
+                            slotIndex = i,
+                            itemId = eq.id,
+                            charges = eq.charges
+                        });
+                    }
                 }
             }
 

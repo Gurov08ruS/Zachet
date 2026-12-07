@@ -6,6 +6,15 @@ using Zachet.Menu;
 
 namespace Zachet.Gameplay
 {
+    public enum TransitionLayoutArchetype
+    {
+        WindingValley = 0,
+        NarrowGorge = 1,
+        SwitchbackPass = 2,
+        OpenMeadow = 3,
+        RuinedCauseway = 4
+    }
+
     /// <summary>
     /// Large randomly generated Boss-Transition landscape (320m x 460m) with towering trees,
     /// winding expedition road, trunk/rock collision obstacles, skybox/fog atmosphere, and a Boss Threshold Gate.
@@ -26,12 +35,18 @@ namespace Zachet.Gameplay
 
         public Camera viewCamera;
         public Light directionalSun;
+        [SerializeField] GameObject merchantStallPrefab;
 
         public int Seed { get; private set; }
         public int StageNumber { get; private set; }
         public BiomeDefinition Biome { get; private set; }
         public MenuTimeOfDay TimeOfDay { get; private set; }
         public string TimeOfDayLabel { get; private set; } = "День";
+        public TransitionLayoutArchetype LayoutArchetype { get; private set; }
+        public string LayoutArchetypeLabel { get; private set; } = "Извилистая долина";
+        public int SolidObstacleCount => solidObstacles.Count;
+        public int GrassTuftCount { get; private set; }
+        public int StreetLightCount { get; private set; }
         public Vector3 StartSpawnPosition => new Vector3(PathX(StartZ), Height(PathX(StartZ), StartZ), StartZ);
         public Vector3 BossGatePosition => new Vector3(PathX(BossGateZ), Height(PathX(BossGateZ), BossGateZ), BossGateZ);
 
@@ -40,6 +55,7 @@ namespace Zachet.Gameplay
             public float x;
             public float z;
             public float radius;
+            public bool isTree;
         }
 
         readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
@@ -53,6 +69,9 @@ namespace Zachet.Gameplay
         LineRenderer portalRing;
         Material portalMaterial;
         System.Random random;
+        Vector3 startMerchantPosition;
+        Vector3 gateMerchantPosition;
+        bool hasMerchantStalls;
 
         float offset;
         float phase;
@@ -61,6 +80,10 @@ namespace Zachet.Gameplay
         float pathFreq1 = 0.021f;
         float pathAmp2 = 6.5f;
         float pathFreq2 = 0.053f;
+        float elevationSlope = 3.5f;
+        float activePlayableHalfWidth = PlayableHalfWidth;
+        bool startMerchantOnLeft = true;
+        bool gateMerchantOnLeft = false;
 
         Color groundTint = Color.white;
         Color highlandTint = Color.white;
@@ -109,7 +132,38 @@ namespace Zachet.Gameplay
             RenderSettings.sun = directionalSun;
         }
 
-        public void GenerateTransition(BiomeDefinition biome, int seed, int stageNumber)
+        internal Vector3 GetMerchantPosition(bool nearGate) => nearGate ? gateMerchantPosition : startMerchantPosition;
+
+        public bool IsNearMerchant(Vector3 position)
+        {
+            const float interactionRadius = 8.5f;
+            if (!hasMerchantStalls) return false;
+            Vector2 hero = new Vector2(position.x, position.z);
+            return (hero - new Vector2(startMerchantPosition.x, startMerchantPosition.z)).sqrMagnitude <= interactionRadius * interactionRadius
+                || (hero - new Vector2(gateMerchantPosition.x, gateMerchantPosition.z)).sqrMagnitude <= interactionRadius * interactionRadius;
+        }
+
+        Vector3 FindMerchantPosition(bool nearGate)
+        {
+            float z = nearGate ? BossGateZ - 11f : StartZ + 10f;
+            bool onLeft = nearGate ? gateMerchantOnLeft : startMerchantOnLeft;
+            float x = PathX(z) + (onLeft ? -7f : 7f);
+            return new Vector3(x, NaturalHeight(x, z), z);
+        }
+
+        void SpawnMerchantStall(bool nearGate)
+        {
+            Vector3 position = GetMerchantPosition(nearGate);
+            bool onLeft = nearGate ? gateMerchantOnLeft : startMerchantOnLeft;
+            Vector3 facing = onLeft ? Vector3.right : Vector3.left;
+            var stall = Instantiate(merchantStallPrefab, position, Quaternion.LookRotation(facing), sceneryRoot);
+            stall.name = nearGate ? "Лавка перед вратами" : "Лавка на привале";
+            RegisterZone(position.x, position.z, 4f, blocking: false);
+            RegisterZone(position.x, position.z - 1.6f, 1.6f, blocking: true);
+            RegisterZone(position.x, position.z + 1.6f, 1.6f, blocking: true);
+        }
+
+        public void GenerateTransition(BiomeDefinition biome, int seed, int stageNumber, MenuTimeOfDay? forcedTimeOfDay = null)
         {
             if (sceneryRoot)
             {
@@ -121,6 +175,8 @@ namespace Zachet.Gameplay
             owned.Clear();
             occupiedZones.Clear();
             solidObstacles.Clear();
+            GrassTuftCount = 0;
+            StreetLightCount = 0;
 
             Biome = biome;
             Seed = seed;
@@ -129,14 +185,12 @@ namespace Zachet.Gameplay
 
             offset = Next(200f, 9000f);
             phase = Next(0f, Mathf.PI * 2f);
-            pathBaseX = Next(-8f, 8f);
-            pathAmp1 = Next(15f, 24f);
-            pathAmp2 = Next(4.5f, 8.5f);
+            ConfigureRandomLayout();
 
             sceneryRoot = new GameObject($"Boss transition {stageNumber} — {seed:X8}").transform;
             sceneryRoot.SetParent(transform, false);
 
-            TimeOfDay = PickTimeOfDay(biome, seed);
+            TimeOfDay = forcedTimeOfDay ?? PickTimeOfDay(biome, seed);
             TimeOfDayLabel = FormatTimeOfDay(TimeOfDay);
             ApplyAtmosphere(biome);
 
@@ -144,12 +198,83 @@ namespace Zachet.Gameplay
             RegisterZone(PathX(StartZ), StartZ, 11f, blocking: false);
             RegisterZone(PathX(BossGateZ), BossGateZ, 13f, blocking: false);
 
+            hasMerchantStalls = merchantStallPrefab;
+            if (hasMerchantStalls)
+            {
+                startMerchantPosition = FindMerchantPosition(false);
+                gateMerchantPosition = FindMerchantPosition(true);
+                SpawnMerchantStall(false);
+                SpawnMerchantStall(true);
+            }
             BuildLargeTerrainMesh();
             BuildBossThresholdGate(PathX(BossGateZ), BossGateZ);
             PlaceRockOutcrops(biome);
             PlaceGiantTrees(biome);
             PlaceGrassAndDetails(biome);
+            PlaceStreetLighting(biome);
             BuildSurroundingMountainRange(biome);
+        }
+
+        void ConfigureRandomLayout()
+        {
+            LayoutArchetype = (TransitionLayoutArchetype)random.Next(5);
+            pathBaseX = Next(-12f, 12f);
+            startMerchantOnLeft = random.Next(2) == 0;
+            gateMerchantOnLeft = random.Next(2) == 0;
+
+            switch (LayoutArchetype)
+            {
+                case TransitionLayoutArchetype.NarrowGorge:
+                    LayoutArchetypeLabel = "Тесное ущелье";
+                    pathAmp1 = Next(11f, 18f);
+                    pathFreq1 = Next(0.018f, 0.025f);
+                    pathAmp2 = Next(4f, 7f);
+                    pathFreq2 = Next(0.048f, 0.062f);
+                    elevationSlope = Next(4.5f, 8.5f);
+                    activePlayableHalfWidth = 76f;
+                    break;
+
+                case TransitionLayoutArchetype.SwitchbackPass:
+                    LayoutArchetypeLabel = "Серпантинный перевал";
+                    pathAmp1 = Next(24f, 34f);
+                    pathFreq1 = Next(0.024f, 0.032f);
+                    pathAmp2 = Next(8f, 13f);
+                    pathFreq2 = Next(0.055f, 0.072f);
+                    elevationSlope = Next(5.5f, 10.5f);
+                    activePlayableHalfWidth = 104f;
+                    break;
+
+                case TransitionLayoutArchetype.OpenMeadow:
+                    LayoutArchetypeLabel = "Просторные луга";
+                    pathAmp1 = Next(10f, 16f);
+                    pathFreq1 = Next(0.014f, 0.020f);
+                    pathAmp2 = Next(3f, 6f);
+                    pathFreq2 = Next(0.036f, 0.048f);
+                    elevationSlope = Next(-1.5f, 2.5f);
+                    activePlayableHalfWidth = PlayableHalfWidth;
+                    break;
+
+                case TransitionLayoutArchetype.RuinedCauseway:
+                    LayoutArchetypeLabel = "Древний тракт";
+                    pathAmp1 = Next(14f, 22f);
+                    pathFreq1 = Next(0.019f, 0.026f);
+                    pathAmp2 = Next(7f, 11f);
+                    pathFreq2 = Next(0.050f, 0.066f);
+                    elevationSlope = Next(2f, 6f);
+                    activePlayableHalfWidth = 94f;
+                    break;
+
+                case TransitionLayoutArchetype.WindingValley:
+                default:
+                    LayoutArchetypeLabel = "Извилистая долина";
+                    pathAmp1 = Next(16f, 25f);
+                    pathFreq1 = Next(0.018f, 0.025f);
+                    pathAmp2 = Next(5f, 9f);
+                    pathFreq2 = Next(0.046f, 0.060f);
+                    elevationSlope = Next(2f, 5f);
+                    activePlayableHalfWidth = PlayableHalfWidth;
+                    break;
+            }
         }
 
         void Update()
@@ -197,6 +322,23 @@ namespace Zachet.Gameplay
 
         public float Height(float x, float z)
         {
+            float height = NaturalHeight(x, z);
+            if (!hasMerchantStalls) return height;
+            height = BlendMerchantPad(height, x, z, startMerchantPosition);
+            return BlendMerchantPad(height, x, z, gateMerchantPosition);
+        }
+
+        static float BlendMerchantPad(float height, float x, float z, Vector3 pad)
+        {
+            float offsetZ = Mathf.Abs(z - pad.z);
+            if (offsetZ >= 6.8f) return height;
+            // Include the terrain mesh's 1.6 m grid beyond the 3.16 × 6.43 m rotated stall footprint.
+            float fade = Mathf.Max(SmoothStep01(3.2f, 5.2f, Mathf.Abs(x - pad.x)), SmoothStep01(4.8f, 6.8f, offsetZ));
+            return Mathf.Lerp(pad.y, height, fade);
+        }
+
+        float NaturalHeight(float x, float z)
+        {
             if (!Biome) return 0f;
 
             float macro = Mathf.PerlinNoise(offset + x * Biome.noiseScale * 0.8f, offset + z * Biome.noiseScale * 0.8f);
@@ -207,14 +349,14 @@ namespace Zachet.Gameplay
 
             float roadCenterX = PathX(z);
             float roadMacro = Mathf.PerlinNoise(offset + roadCenterX * Biome.noiseScale * 0.42f, offset + z * Biome.noiseScale * 0.42f);
-            float roadElevation = roadMacro * Mathf.Min(Biome.relief * 0.45f, 4.8f) + SmoothStep01(0f, BossGateZ, z) * 3.5f;
+            float roadElevation = roadMacro * Mathf.Min(Biome.relief * 0.45f, 4.8f) + SmoothStep01(0f, BossGateZ, z) * elevationSlope;
 
             float distToRoad = Mathf.Abs(x - roadCenterX);
             float roadBlend = SmoothStep01(RoadHalfWidth * 0.9f, RoadHalfWidth + 9.5f, distToRoad);
             float height = Mathf.Lerp(roadElevation, rawTerrain, roadBlend);
 
             // Valley walls framing the wide expedition corridor
-            float sideWall = SmoothStep01(PlayableHalfWidth - 18f, MaxX - 6f, Mathf.Abs(x));
+            float sideWall = SmoothStep01(activePlayableHalfWidth - 18f, MaxX - 6f, Mathf.Abs(x));
             float startWall = SmoothStep01(-16f, MinZ + 4f, z);
             float endWall = SmoothStep01(BossGateZ + 22f, MaxZ - 8f, z);
             float rim = Mathf.Max(sideWall, Mathf.Max(startWall, endWall)) * (Biome.relief * 1.15f + 7f);
@@ -236,7 +378,7 @@ namespace Zachet.Gameplay
             if (gateFlat > 0f)
             {
                 float gateBase = Mathf.PerlinNoise(offset + PathX(BossGateZ) * Biome.noiseScale * 0.42f, offset + BossGateZ * Biome.noiseScale * 0.42f)
-                    * Mathf.Min(Biome.relief * 0.45f, 4.8f) + 3.5f;
+                    * Mathf.Min(Biome.relief * 0.45f, 4.8f) + elevationSlope;
                 height = Mathf.Lerp(height, gateBase, gateFlat * 0.9f);
             }
 
@@ -245,36 +387,54 @@ namespace Zachet.Gameplay
 
         public Vector3 ClampToPlayableBounds(Vector3 pos, float radius)
         {
-            pos.x = Mathf.Clamp(pos.x, -PlayableHalfWidth + radius, PlayableHalfWidth - radius);
+            pos.x = Mathf.Clamp(pos.x, -activePlayableHalfWidth + radius, activePlayableHalfWidth - radius);
             pos.z = Mathf.Clamp(pos.z, -20f + radius, BossGateZ + 16f - radius);
             return pos;
         }
 
         public Vector3 ResolveTreeAndRockCollisions(Vector3 candidate, Vector3 previous, float unitRadius)
         {
-            for (int i = 0; i < solidObstacles.Count; i++)
+            for (int pass = 0; pass < 2; pass++)
             {
-                var obs = solidObstacles[i];
-                float minD = obs.radius + unitRadius;
-                float dx = candidate.x - obs.x;
-                float dz = candidate.z - obs.z;
-                float dSq = dx * dx + dz * dz;
-                if (dSq < minD * minD)
+                for (int i = 0; i < solidObstacles.Count; i++)
                 {
-                    float d = Mathf.Sqrt(dSq);
-                    if (d > 1e-4f)
+                    var obs = solidObstacles[i];
+                    float minD = obs.radius + unitRadius;
+                    float dx = candidate.x - obs.x;
+                    float dz = candidate.z - obs.z;
+                    float dSq = dx * dx + dz * dz;
+                    if (dSq < minD * minD)
                     {
-                        candidate.x = obs.x + (dx / d) * minD;
-                        candidate.z = obs.z + (dz / d) * minD;
-                    }
-                    else
-                    {
-                        candidate.x = previous.x;
-                        candidate.z = previous.z;
+                        float d = Mathf.Sqrt(dSq);
+                        if (d > 1e-4f)
+                        {
+                            candidate.x = obs.x + (dx / d) * minD;
+                            candidate.z = obs.z + (dz / d) * minD;
+                        }
+                        else
+                        {
+                            candidate.x = previous.x;
+                            candidate.z = previous.z;
+                        }
                     }
                 }
             }
             return candidate;
+        }
+
+        public bool TryGetAnyTreeObstacle(out Vector3 worldPos, out float radius)
+        {
+            for (int i = 0; i < solidObstacles.Count; i++)
+            {
+                var obs = solidObstacles[i];
+                if (!obs.isTree) continue;
+                worldPos = new Vector3(obs.x, Height(obs.x, obs.z), obs.z);
+                radius = obs.radius;
+                return true;
+            }
+            worldPos = Vector3.zero;
+            radius = 0f;
+            return false;
         }
 
         float Slope(float x, float z)
@@ -488,23 +648,33 @@ namespace Zachet.Gameplay
                 float giantMultiplier = Next(2.85f, 4.55f);
                 float finalScale = baseScale * giantMultiplier;
                 float canopySpacing = 2.6f * baseScale;
-                float trunkCollisionRadius = 0.78f * baseScale;
 
                 if (Slope(x, z) > 0.78f) continue;
-                if (DistanceFromRoad(x, z) < RoadHalfWidth + RoadShoulderWidth + 2.4f + trunkCollisionRadius) continue;
-                if (IsOccupied(x, z, canopySpacing)) continue;
 
                 var prefab = candidates[random.Next(candidates.Count)];
                 if (!prefab) continue;
+                bool isStump = prefab.name.IndexOf("stump", StringComparison.OrdinalIgnoreCase) >= 0;
+                float trunkCollisionRadius = isStump
+                    ? Mathf.Clamp(0.65f * baseScale, 0.55f, 1.15f)
+                    : Mathf.Clamp(0.42f * finalScale, 1.0f, 2.35f);
+
+                if (DistanceFromRoad(x, z) < RoadHalfWidth + RoadShoulderWidth + 2.4f + trunkCollisionRadius) continue;
+                if (IsOccupied(x, z, canopySpacing)) continue;
 
                 placed++;
-                bool isStump = prefab.name.IndexOf("stump", StringComparison.OrdinalIgnoreCase) >= 0;
-                RegisterZone(x, z, canopySpacing, blocking: !isStump, solidRadius: trunkCollisionRadius);
+                RegisterZone(x, z, canopySpacing, blocking: true, solidRadius: trunkCollisionRadius, isTree: true);
 
                 Vector3 pos = new Vector3(x, Height(x, z) - 0.22f, z);
                 Quaternion rot = Quaternion.Euler(Next(-2.5f, 2.5f), Next(0f, 360f), Next(-2.5f, 2.5f));
                 var inst = Instantiate(prefab, pos, rot, sceneryRoot);
                 inst.transform.localScale *= finalScale;
+
+                float invScale = 1f / Mathf.Max(0.1f, finalScale);
+                var col = inst.GetComponent<CapsuleCollider>();
+                if (!col) col = inst.AddComponent<CapsuleCollider>();
+                col.radius = trunkCollisionRadius * invScale;
+                col.height = 12f * invScale;
+                col.center = new Vector3(0f, 4f * invScale, 0f);
             }
         }
 
@@ -564,26 +734,67 @@ namespace Zachet.Gameplay
             var allGrass = Resources.LoadAll<GameObject>("LandscapeModels/Grass/Prefabs");
             var allDetails = Resources.LoadAll<GameObject>("LandscapeModels/DireDetails/Prefabs");
 
-            if (allGrass.Length > 0 && biome.grassDensity > 0.01f)
+            if (allGrass.Length > 0)
             {
-                int clusters = Mathf.RoundToInt(220 * biome.grassDensity);
+                float density = Mathf.Max(0.75f, biome.grassDensity);
+                int clusters = Mathf.RoundToInt(820 * density);
+                var batches = new Dictionary<Material, List<CombineInstance>>();
+
                 for (int c = 0; c < clusters; c++)
                 {
-                    float cx = Next(-105f, 105f);
-                    float cz = Next(-20f, 360f);
-                    if (DistanceFromRoad(cx, cz) < RoadHalfWidth + 1.0f || Slope(cx, cz) > 0.52f) continue;
+                    float cz = Next(-22f, 362f);
+                    bool nearRoad = random.Next(100) < 75;
+                    float cx = nearRoad
+                        ? PathX(cz) + (random.Next(2) == 0 ? -1f : 1f) * Next(RoadHalfWidth + 0.6f, 46f)
+                        : Next(-activePlayableHalfWidth + 6f, activePlayableHalfWidth - 6f);
+                    if (DistanceFromRoad(cx, cz) < RoadHalfWidth + 0.6f || Slope(cx, cz) > 0.58f) continue;
 
-                    int tufts = 2 + random.Next(4);
+                    int tufts = 3 + random.Next(4);
                     for (int t = 0; t < tufts; t++)
                     {
-                        float gx = cx + Next(-2.5f, 2.5f);
-                        float gz = cz + Next(-2.5f, 2.5f);
-                        if (DistanceFromRoad(gx, gz) < RoadHalfWidth + 0.6f) continue;
+                        float gx = cx + Next(-2.8f, 2.8f);
+                        float gz = cz + Next(-2.8f, 2.8f);
+                        if (DistanceFromRoad(gx, gz) < RoadHalfWidth + 0.45f) continue;
                         var prefab = allGrass[random.Next(allGrass.Length)];
                         if (!prefab) continue;
-                        var inst = Instantiate(prefab, new Vector3(gx, Height(gx, gz) - 0.04f, gz),
-                            Quaternion.Euler(0f, Next(0f, 360f), 0f), sceneryRoot);
-                        inst.transform.localScale *= Next(0.95f, 1.75f);
+                        var mf = prefab.GetComponentInChildren<MeshFilter>(true);
+                        var mr = prefab.GetComponentInChildren<MeshRenderer>(true);
+                        if (!mf || !mf.sharedMesh || !mr || !mr.sharedMaterial) continue;
+
+                        Vector3 pos = new Vector3(gx, Height(gx, gz) - 0.04f, gz);
+                        Quaternion rot = Quaternion.Euler(0f, Next(0f, 360f), 0f);
+                        Vector3 scl = prefab.transform.localScale * Next(1.05f, 1.95f);
+                        Matrix4x4 mtx = Matrix4x4.TRS(pos, rot, scl);
+
+                        if (!batches.TryGetValue(mr.sharedMaterial, out var list))
+                        {
+                            list = new List<CombineInstance>();
+                            batches[mr.sharedMaterial] = list;
+                        }
+                        list.Add(new CombineInstance { mesh = mf.sharedMesh, transform = mtx });
+                        GrassTuftCount++;
+                    }
+                }
+
+                int batchIdx = 0;
+                foreach (var kv in batches)
+                {
+                    var list = kv.Value;
+                    if (list.Count == 0) continue;
+                    const int maxPerMesh = 2500;
+                    for (int start = 0; start < list.Count; start += maxPerMesh)
+                    {
+                        int count = Mathf.Min(maxPerMesh, list.Count - start);
+                        var slice = list.GetRange(start, count);
+                        var combined = new Mesh { name = $"GrassBatch_{batchIdx++}", indexFormat = IndexFormat.UInt32 };
+                        combined.CombineMeshes(slice.ToArray(), mergeSubMeshes: true, useMatrices: true);
+                        owned.Add(combined);
+                        var go = new GameObject(combined.name, typeof(MeshFilter), typeof(MeshRenderer));
+                        go.transform.SetParent(sceneryRoot, false);
+                        go.GetComponent<MeshFilter>().sharedMesh = combined;
+                        var mr = go.GetComponent<MeshRenderer>();
+                        mr.sharedMaterial = kv.Key;
+                        mr.shadowCastingMode = ShadowCastingMode.Off;
                     }
                 }
             }
@@ -607,6 +818,88 @@ namespace Zachet.Gameplay
                         Quaternion.Euler(Next(-4f, 4f), Next(0f, 360f), Next(-4f, 4f)), sceneryRoot);
                     inst.transform.localScale *= Next(1.0f, 1.65f);
                 }
+            }
+        }
+
+        void PlaceStreetLighting(BiomeDefinition biome)
+        {
+            if (TimeOfDay != MenuTimeOfDay.Night && TimeOfDay != MenuTimeOfDay.Dusk) return;
+
+            var style = ResolveStyle(biome);
+            Color lanternColor = style == BiomeStyle.CursedWastes
+                ? new Color(0.36f, 0.96f, 0.78f, 1f)
+                : new Color(1.0f, 0.72f, 0.34f, 1f);
+            float pointIntensity = TimeOfDay == MenuTimeOfDay.Night ? 20f : 10f;
+            float pointRange = TimeOfDay == MenuTimeOfDay.Night ? 22f : 16f;
+
+            var unlitSh = Shader.Find("Universal Render Pipeline/Unlit");
+            if (!unlitSh) unlitSh = Shader.Find("Standard");
+            var orbMat = new Material(unlitSh) { name = "StreetLanternOrb (Runtime)" };
+            orbMat.SetColor("_BaseColor", lanternColor * 1.4f);
+            orbMat.SetColor("_Color", lanternColor * 1.4f);
+            owned.Add(orbMat);
+
+            var postMat = GetOrCreateSurfaceMaterial("masonry");
+
+            void SpawnLantern(float lx, float lz, float yawDeg)
+            {
+                float ly = Height(lx, lz);
+                var lamp = new GameObject($"StreetLantern_{StreetLightCount}");
+                lamp.transform.SetParent(sceneryRoot, false);
+                lamp.transform.SetPositionAndRotation(new Vector3(lx, ly, lz), Quaternion.Euler(0f, yawDeg, 0f));
+
+                var post = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                Destroy(post.GetComponent<Collider>());
+                post.transform.SetParent(lamp.transform, false);
+                post.transform.localPosition = new Vector3(0f, 1.85f, 0f);
+                post.transform.localScale = new Vector3(0.18f, 1.85f, 0.18f);
+                post.GetComponent<MeshRenderer>().sharedMaterial = postMat;
+
+                var arm = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(arm.GetComponent<Collider>());
+                arm.transform.SetParent(lamp.transform, false);
+                arm.transform.localPosition = new Vector3(0f, 3.55f, 0.38f);
+                arm.transform.localScale = new Vector3(0.12f, 0.12f, 0.95f);
+                arm.GetComponent<MeshRenderer>().sharedMaterial = postMat;
+
+                var orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Destroy(orb.GetComponent<Collider>());
+                orb.transform.SetParent(lamp.transform, false);
+                orb.transform.localPosition = new Vector3(0f, 3.28f, 0.78f);
+                orb.transform.localScale = Vector3.one * 0.38f;
+                orb.GetComponent<MeshRenderer>().sharedMaterial = orbMat;
+
+                var ptObj = new GameObject("LanternPointLight", typeof(Light));
+                ptObj.transform.SetParent(lamp.transform, false);
+                ptObj.transform.localPosition = new Vector3(0f, 3.22f, 0.78f);
+                var pt = ptObj.GetComponent<Light>();
+                pt.type = LightType.Point;
+                pt.color = lanternColor;
+                pt.range = pointRange;
+                pt.intensity = pointIntensity;
+                pt.shadows = LightShadows.None;
+
+                RegisterZone(lx, lz, 0.45f, blocking: true, solidRadius: 0.35f);
+                StreetLightCount++;
+            }
+
+            // Road lampposts every 22m on alternating sides
+            int idx = 0;
+            for (float z = StartZ + 8f; z <= BossGateZ - 16f; z += 22f)
+            {
+                float side = (idx++ % 2 == 0) ? -1f : 1f;
+                float lx = PathX(z) + side * (RoadHalfWidth + 1.15f);
+                float yaw = side < 0f ? 90f : -90f;
+                SpawnLantern(lx, z, yaw);
+            }
+
+            // Start sanctuary lantern
+            SpawnLantern(PathX(StartZ) + 4.8f, StartZ + 1.5f, -120f);
+            // Merchant stall lanterns
+            if (hasMerchantStalls)
+            {
+                SpawnLantern(startMerchantPosition.x + (startMerchantOnLeft ? 2.4f : -2.4f), startMerchantPosition.z, startMerchantOnLeft ? 90f : -90f);
+                SpawnLantern(gateMerchantPosition.x + (gateMerchantOnLeft ? 2.4f : -2.4f), gateMerchantPosition.z, gateMerchantOnLeft ? 90f : -90f);
             }
         }
 
@@ -736,7 +1029,7 @@ namespace Zachet.Gameplay
                     sunPitch = Mathf.Lerp(28f, 40f, jitter);
                     sunYaw = Mathf.Lerp(-35f, 35f, jitter);
                     lightColor = biome.moonColor;
-                    lightIntensity = 0.55f;
+                    lightIntensity = 0.62f;
                     zenithColor = biome.skyZenithNight;
                     horizonColor = Color.Lerp(biome.skyHorizonNight, biome.fog * 0.55f, 0.45f);
                     groundSkyColor = horizonColor * 0.45f;
@@ -787,8 +1080,8 @@ namespace Zachet.Gameplay
             highlandTint = Color.Lerp(Color.white, biome.highland * 2.2f, 0.65f);
             pathTint = biome.pathTint;
 
-            ambientSky = Color.Lerp(zenithColor, horizonColor, 0.45f) * (TimeOfDay == MenuTimeOfDay.Night ? 0.62f : 0.76f);
-            ambientEquator = Color.Lerp(horizonColor, lightColor, 0.22f) * (TimeOfDay == MenuTimeOfDay.Night ? 0.55f : 0.66f);
+            ambientSky = Color.Lerp(zenithColor, horizonColor, 0.45f) * (TimeOfDay == MenuTimeOfDay.Night ? 0.68f : 0.76f);
+            ambientEquator = Color.Lerp(horizonColor, lightColor, 0.22f) * (TimeOfDay == MenuTimeOfDay.Night ? 0.58f : 0.66f);
             ambientGround = Color.Lerp(biome.ground, groundSkyColor, 0.5f) * (TimeOfDay == MenuTimeOfDay.Night ? 0.50f : 0.60f);
 
             RenderSettings.fog = true;
@@ -871,11 +1164,11 @@ namespace Zachet.Gameplay
             return BiomeStyle.Pinewood;
         }
 
-        void RegisterZone(float x, float z, float spacingRadius, bool blocking, float solidRadius = 0f)
+        void RegisterZone(float x, float z, float spacingRadius, bool blocking, float solidRadius = 0f, bool isTree = false)
         {
             occupiedZones.Add(new Vector3(x, z, spacingRadius));
             if (blocking)
-                solidObstacles.Add(new SolidObstacle { x = x, z = z, radius = solidRadius > 0f ? solidRadius : spacingRadius });
+                solidObstacles.Add(new SolidObstacle { x = x, z = z, radius = solidRadius > 0f ? solidRadius : spacingRadius, isTree = isTree });
         }
 
         bool IsOccupied(float x, float z, float radius)

@@ -4,6 +4,15 @@ using UnityEngine;
 
 namespace Zachet.Gameplay
 {
+    public enum EquipmentSlotType
+    {
+        None = 0,
+        Helmet = 1,
+        Cuirass = 2,
+        Greaves = 3,
+        Boots = 4
+    }
+
     public enum JunkCategory
     {
         Beast = 0,
@@ -52,6 +61,7 @@ namespace Zachet.Gameplay
         public string iconResource;
         public bool repeatable;
         public ShopUpgrade upgrade;
+        public EquipmentSlotType equipSlot;
         public bool purchased;
 
         Sprite icon;
@@ -63,7 +73,13 @@ namespace Zachet.Gameplay
             currentPrice = price + level * 50;
             if (level >= HeroLoadout.MaxShopUpgradeLevel) return "Макс. уровень";
             if (purchased) return "Куплено";
-            if (upgrade == ShopUpgrade.None && loadout.FindItemDestination(itemId, repeatable) < 0)
+            if (equipSlot != EquipmentSlotType.None)
+            {
+                var eq = loadout.GetEquipped(equipSlot);
+                if (eq != null && eq.hasItem && eq.id == itemId)
+                    return "Надето";
+            }
+            else if (upgrade == ShopUpgrade.None && loadout.FindItemDestination(itemId, repeatable) < 0)
                 return "Сумка полна";
             if (loadout.Gold < currentPrice) return "Мало золота";
             return null;
@@ -214,8 +230,23 @@ namespace Zachet.Gameplay
             "ghost_cloak",
             "armlet_shard",
             "mantle_int",
-            "power_treads",
+            "ogre_axe",
+            "sange",
+            "overwhelming_blink",
             "skadi_orb"
+        };
+
+        static readonly string[] ArmorShopPoolIds =
+        {
+            "iron_helm",
+            "crown_wisdom",
+            "steel_cuirass",
+            "plate_cuirass",
+            "chain_greaves",
+            "guardian_greaves",
+            "leather_boots",
+            "power_treads",
+            "arcane_boots"
         };
 
         public static IReadOnlyList<JunkItemDef> AllJunk => JunkDefs;
@@ -283,14 +314,14 @@ namespace Zachet.Gameplay
                     return new ItemSlotData
                     {
                         id = "arcane_boots",
-                        title = "Сапоги чародея",
+                        title = "Сапоги чародея (+4 Инт., +150 MP, +10% Скор.)",
                         hotkey = hotkey,
                         hasItem = true,
-                        targeting = SlotTargetingMode.InstantOrToggle,
-                        manaRestore = 175f,
-                        cooldown = 16f,
+                        equipSlot = EquipmentSlotType.Boots,
+                        targeting = SlotTargetingMode.Passive,
                         bonusFlatMana = 150f,
                         bonusIntelligence = 4f,
+                        bonusMoveSpeedFraction = 0.10f,
                         icon = Resources.Load<Sprite>("PudgeWars/Icons/arcane_boots")
                     };
 
@@ -392,10 +423,113 @@ namespace Zachet.Gameplay
                         title = "Сапоги силы (+8 Силы, +12% Скор.)",
                         hotkey = hotkey,
                         hasItem = true,
+                        equipSlot = EquipmentSlotType.Boots,
                         targeting = SlotTargetingMode.Passive,
                         bonusStrength = 8f,
                         bonusMoveSpeedFraction = 0.12f,
-                        icon = Resources.Load<Sprite>("PudgeWars/Icons/arcane_boots")
+                        icon = Resources.Load<Sprite>("PudgeWars/Icons/equip_boots")
+                    };
+
+                case "leather_boots":
+                    return new ItemSlotData
+                    {
+                        id = "leather_boots",
+                        title = "Кожаные сапоги (+4 Ловк., +10% Скор.)",
+                        hotkey = hotkey,
+                        hasItem = true,
+                        equipSlot = EquipmentSlotType.Boots,
+                        targeting = SlotTargetingMode.Passive,
+                        bonusAgility = 4f,
+                        bonusMoveSpeedFraction = 0.10f,
+                        icon = Resources.Load<Sprite>("PudgeWars/Icons/equip_boots")
+                    };
+
+                case "iron_helm":
+                    return new ItemSlotData
+                    {
+                        id = "iron_helm",
+                        title = "Железный шлем (+5 Силы, +4 Брони)",
+                        hotkey = hotkey,
+                        hasItem = true,
+                        equipSlot = EquipmentSlotType.Helmet,
+                        targeting = SlotTargetingMode.Passive,
+                        bonusStrength = 5f,
+                        bonusArmor = 4f,
+                        icon = Resources.Load<Sprite>("PudgeWars/Icons/equip_helmet")
+                    };
+
+                case "crown_wisdom":
+                    return new ItemSlotData
+                    {
+                        id = "crown_wisdom",
+                        title = "Венец мудрости (+8 Инт., +3 Брони, +80 MP)",
+                        hotkey = hotkey,
+                        hasItem = true,
+                        equipSlot = EquipmentSlotType.Helmet,
+                        targeting = SlotTargetingMode.Passive,
+                        bonusIntelligence = 8f,
+                        bonusArmor = 3f,
+                        bonusFlatMana = 80f,
+                        icon = Resources.Load<Sprite>("PudgeWars/Icons/equip_helmet")
+                    };
+
+                case "steel_cuirass":
+                    return new ItemSlotData
+                    {
+                        id = "steel_cuirass",
+                        title = "Стальная кираса (+8 Силы, +7 Брони)",
+                        hotkey = hotkey,
+                        hasItem = true,
+                        equipSlot = EquipmentSlotType.Cuirass,
+                        targeting = SlotTargetingMode.Passive,
+                        bonusStrength = 8f,
+                        bonusArmor = 7f,
+                        icon = Resources.Load<Sprite>("PudgeWars/Icons/equip_cuirass")
+                    };
+
+                case "plate_cuirass":
+                    return new ItemSlotData
+                    {
+                        id = "plate_cuirass",
+                        title = "Кираса стража (+10 Брони, +6 Силы, +6 Ловк.)",
+                        hotkey = hotkey,
+                        hasItem = true,
+                        equipSlot = EquipmentSlotType.Cuirass,
+                        targeting = SlotTargetingMode.Passive,
+                        bonusArmor = 10f,
+                        bonusStrength = 6f,
+                        bonusAgility = 6f,
+                        icon = Resources.Load<Sprite>("PudgeWars/Icons/equip_cuirass")
+                    };
+
+                case "chain_greaves":
+                    return new ItemSlotData
+                    {
+                        id = "chain_greaves",
+                        title = "Кольчужные поножи (+5 Брони, +6 Ловк., +10% Укл.)",
+                        hotkey = hotkey,
+                        hasItem = true,
+                        equipSlot = EquipmentSlotType.Greaves,
+                        targeting = SlotTargetingMode.Passive,
+                        bonusArmor = 5f,
+                        bonusAgility = 6f,
+                        bonusEvasionPercent = 10f,
+                        icon = Resources.Load<Sprite>("PudgeWars/Icons/equip_greaves")
+                    };
+
+                case "guardian_greaves":
+                    return new ItemSlotData
+                    {
+                        id = "guardian_greaves",
+                        title = "Латные поножи (+6 Брони, +6 Силы, +6% Скор.)",
+                        hotkey = hotkey,
+                        hasItem = true,
+                        equipSlot = EquipmentSlotType.Greaves,
+                        targeting = SlotTargetingMode.Passive,
+                        bonusArmor = 6f,
+                        bonusStrength = 6f,
+                        bonusMoveSpeedFraction = 0.06f,
+                        icon = Resources.Load<Sprite>("PudgeWars/Icons/equip_greaves")
                     };
 
                 case "skadi_orb":
@@ -468,13 +602,110 @@ namespace Zachet.Gameplay
                 price = 130,
                 iconResource = "PudgeWars/Icons/arcane_boots"
             },
+            "arcane_boots" => new ShopOffer
+            {
+                itemId = "arcane_boots",
+                title = "Сапоги чародея",
+                description = "+4 к интеллекту, +150 маны и +10% к скорости.",
+                price = 165,
+                equipSlot = EquipmentSlotType.Boots,
+                iconResource = "PudgeWars/Icons/arcane_boots"
+            },
+            "leather_boots" => new ShopOffer
+            {
+                itemId = "leather_boots",
+                title = "Кожаные сапоги",
+                description = "+4 к ловкости и +10% к скорости бега.",
+                price = 120,
+                equipSlot = EquipmentSlotType.Boots,
+                iconResource = "PudgeWars/Icons/equip_boots"
+            },
+            "iron_helm" => new ShopOffer
+            {
+                itemId = "iron_helm",
+                title = "Железный шлем",
+                description = "+5 к силе и +4 к броне (слот: Шлем).",
+                price = 140,
+                equipSlot = EquipmentSlotType.Helmet,
+                iconResource = "PudgeWars/Icons/equip_helmet"
+            },
+            "crown_wisdom" => new ShopOffer
+            {
+                itemId = "crown_wisdom",
+                title = "Венец мудрости",
+                description = "+8 к интеллекту, +3 к броне, +80 маны (слот: Шлем).",
+                price = 175,
+                equipSlot = EquipmentSlotType.Helmet,
+                iconResource = "PudgeWars/Icons/equip_helmet"
+            },
+            "steel_cuirass" => new ShopOffer
+            {
+                itemId = "steel_cuirass",
+                title = "Стальная кираса",
+                description = "+8 к силе и +7 к броне (слот: Кираса).",
+                price = 210,
+                equipSlot = EquipmentSlotType.Cuirass,
+                iconResource = "PudgeWars/Icons/equip_cuirass"
+            },
+            "plate_cuirass" => new ShopOffer
+            {
+                itemId = "plate_cuirass",
+                title = "Кираса стража",
+                description = "+10 к броне, +6 к силе и ловкости (слот: Кираса).",
+                price = 285,
+                equipSlot = EquipmentSlotType.Cuirass,
+                iconResource = "PudgeWars/Icons/equip_cuirass"
+            },
+            "chain_greaves" => new ShopOffer
+            {
+                itemId = "chain_greaves",
+                title = "Кольчужные поножи",
+                description = "+5 к броне, +6 к ловкости, +10% укл. (слот: Поножи).",
+                price = 180,
+                equipSlot = EquipmentSlotType.Greaves,
+                iconResource = "PudgeWars/Icons/equip_greaves"
+            },
+            "guardian_greaves" => new ShopOffer
+            {
+                itemId = "guardian_greaves",
+                title = "Латные поножи",
+                description = "+6 к броне, +6 к силе, +6% к скорости (слот: Поножи).",
+                price = 200,
+                equipSlot = EquipmentSlotType.Greaves,
+                iconResource = "PudgeWars/Icons/equip_greaves"
+            },
+            "ogre_axe" => new ShopOffer
+            {
+                itemId = "ogre_axe",
+                title = "Топор огра",
+                description = "+10 к силе.",
+                price = 155,
+                iconResource = "PudgeWars/Icons/ogre_axe"
+            },
+            "sange" => new ShopOffer
+            {
+                itemId = "sange",
+                title = "Сандж",
+                description = "+8 к силе и +6 к ловкости.",
+                price = 220,
+                iconResource = "PudgeWars/Icons/sange"
+            },
+            "overwhelming_blink" => new ShopOffer
+            {
+                itemId = "overwhelming_blink",
+                title = "Кровавый скачок",
+                description = "Рывок в точку с уроном по области и +6 к силе.",
+                price = 260,
+                iconResource = "PudgeWars/Icons/overwhelming_blink"
+            },
             "power_treads" => new ShopOffer
             {
                 itemId = "power_treads",
                 title = "Сапоги силы",
-                description = "+8 к силе и +12% к скорости бега.",
+                description = "+8 к силе и +12% к скорости бега (слот: Сапоги).",
                 price = 150,
-                iconResource = "PudgeWars/Icons/arcane_boots"
+                equipSlot = EquipmentSlotType.Boots,
+                iconResource = "PudgeWars/Icons/equip_boots"
             },
             "skadi_orb" => new ShopOffer
             {
@@ -521,10 +752,18 @@ namespace Zachet.Gameplay
             string defenseId = rng.Next(2) == 0 ? "evasion_talisman" : "buckler";
             chosen.Add(defenseId);
 
+            var armorPool = new List<string>(ArmorShopPoolIds);
+            if (armorPool.Count > 0)
+            {
+                int aIdx = rng.Next(armorPool.Count);
+                chosen.Add(armorPool[aIdx]);
+                armorPool.RemoveAt(aIdx);
+            }
+
             var pool = new List<string>(ShopPoolIds);
             pool.Remove("healing_salve");
             pool.Remove(defenseId);
-            while (chosen.Count < 4 && pool.Count > 0)
+            if (pool.Count > 0)
             {
                 int idx = rng.Next(pool.Count);
                 chosen.Add(pool[idx]);

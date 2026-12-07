@@ -26,8 +26,11 @@ namespace Zachet.Gameplay
         public CorpseLootContainer ActiveLootCorpse { get; private set; }
 
         readonly List<GameObject> spawnedEnemies = new List<GameObject>();
+        readonly List<BiomeDefinition> runtimeExtraBiomes = new List<BiomeDefinition>();
         int selectedInventoryIndex = -1;
+        int selectedEquipIndex = -1;
         BiomeDefinition fallbackBiome;
+        string lastBiomeName = "";
         Sprite fallbackEnemyPortrait;
         float portalCooldownUntil;
         string lastCombatLog = "";
@@ -318,12 +321,66 @@ namespace Zachet.Gameplay
             if (hud && hud.stageTitleLabel)
             {
                 hud.stageTitleLabel.text =
-                    $"Переход к боссу · Этап {CurrentStage} · {biome.displayName} ({stageLandscape.TimeOfDayLabel})";
+                    $"Переход · Этап {CurrentStage} · {biome.displayName} · {stageLandscape.LayoutArchetypeLabel} ({stageLandscape.TimeOfDayLabel})";
             }
+        }
+
+        void EnsureExtraBiomes()
+        {
+            if (runtimeExtraBiomes.Count > 0) return;
+
+            var snowy = ScriptableObject.CreateInstance<BiomeDefinition>();
+            snowy.displayName = "Снежный перевал";
+            snowy.style = BiomeStyle.Pinewood;
+            snowy.ground = new Color(0.56f, 0.64f, 0.72f);
+            snowy.highland = new Color(0.36f, 0.44f, 0.54f);
+            snowy.pathTint = new Color(0.74f, 0.78f, 0.84f);
+            snowy.peakColor = new Color(0.92f, 0.96f, 1.0f);
+            snowy.fog = new Color(0.42f, 0.52f, 0.64f);
+            snowy.sun = new Color(0.95f, 0.92f, 1.0f);
+            snowy.relief = 12.5f;
+            snowy.noiseScale = 0.036f;
+            snowy.decorationCount = 145;
+            snowy.rockClusterCount = 36;
+            snowy.grassDensity = 0.85f;
+            snowy.debrisDensity = 0.4f;
+            snowy.fogDensity = 0.010f;
+            snowy.auroraIntensity = 0.75f;
+            snowy.skyZenithDay = new Color(0.18f, 0.42f, 0.76f);
+            snowy.skyHorizonDay = new Color(0.72f, 0.84f, 0.95f);
+            snowy.skyZenithNight = new Color(0.03f, 0.06f, 0.16f);
+            snowy.skyHorizonNight = new Color(0.10f, 0.18f, 0.30f);
+            snowy.decorationScale = new Vector2(0.85f, 1.45f);
+            runtimeExtraBiomes.Add(snowy);
+
+            var mire = ScriptableObject.CreateInstance<BiomeDefinition>();
+            mire.displayName = "Багровые топи";
+            mire.style = BiomeStyle.CursedWastes;
+            mire.ground = new Color(0.18f, 0.11f, 0.10f);
+            mire.highland = new Color(0.26f, 0.16f, 0.15f);
+            mire.pathTint = new Color(0.68f, 0.56f, 0.48f);
+            mire.peakColor = new Color(0.46f, 0.32f, 0.30f);
+            mire.fog = new Color(0.24f, 0.13f, 0.14f);
+            mire.sun = new Color(1.0f, 0.62f, 0.38f);
+            mire.relief = 9.5f;
+            mire.noiseScale = 0.033f;
+            mire.decorationCount = 135;
+            mire.rockClusterCount = 28;
+            mire.grassDensity = 1.15f;
+            mire.debrisDensity = 1.1f;
+            mire.fogDensity = 0.013f;
+            mire.auroraIntensity = 0.45f;
+            mire.skyZenithDay = new Color(0.22f, 0.16f, 0.24f);
+            mire.skyHorizonDay = new Color(0.52f, 0.32f, 0.28f);
+            mire.skyZenithNight = new Color(0.06f, 0.03f, 0.06f);
+            mire.skyHorizonNight = new Color(0.18f, 0.08f, 0.10f);
+            mire.decorationScale = new Vector2(0.90f, 1.50f);
+            runtimeExtraBiomes.Add(mire);
         }
 
         BiomeDefinition PickBiome(System.Random rng, string forcedName)
         {
+            EnsureExtraBiomes();
             var list = new List<BiomeDefinition>();
             if (catalog && catalog.biomes != null)
             {
@@ -332,18 +389,48 @@ namespace Zachet.Gameplay
                     var b = catalog.biomes[i];
                     if (!b) continue;
                     if (!string.IsNullOrEmpty(forcedName) && b.displayName == forcedName)
+                    {
+                        lastBiomeName = b.displayName;
                         return b;
+                    }
                     list.Add(b);
                 }
             }
+            for (int i = 0; i < runtimeExtraBiomes.Count; i++)
+            {
+                var b = runtimeExtraBiomes[i];
+                if (!b) continue;
+                if (!string.IsNullOrEmpty(forcedName) && b.displayName == forcedName)
+                {
+                    lastBiomeName = b.displayName;
+                    return b;
+                }
+                list.Add(b);
+            }
+
+            if (list.Count > 1 && !string.IsNullOrEmpty(lastBiomeName))
+            {
+                var nonRepeat = list.FindAll(b => b.displayName != lastBiomeName);
+                if (nonRepeat.Count > 0)
+                {
+                    var picked = nonRepeat[rng.Next(nonRepeat.Count)];
+                    lastBiomeName = picked.displayName;
+                    return picked;
+                }
+            }
             if (list.Count > 0)
-                return list[rng.Next(list.Count)];
+            {
+                var picked = list[rng.Next(list.Count)];
+                lastBiomeName = picked.displayName;
+                return picked;
+            }
 
             if (!fallbackBiome)
             {
                 fallbackBiome = ScriptableObject.CreateInstance<BiomeDefinition>();
                 fallbackBiome.displayName = "Сумеречный тракт";
             }
+            lastBiomeName = fallbackBiome.displayName;
             return fallbackBiome;
         }
 
@@ -1051,6 +1138,7 @@ namespace Zachet.Gameplay
         {
             IsInventoryOpen = false;
             selectedInventoryIndex = -1;
+            selectedEquipIndex = -1;
             if (hud && hud.inventoryPanel) hud.inventoryPanel.SetActive(false);
         }
 
@@ -1058,45 +1146,76 @@ namespace Zachet.Gameplay
         {
             if (!hud || !hud.inventoryPanel || !PlayerHero || !PlayerHero.TryGetComponent<HeroLoadout>(out var loadout)) return;
             if (hud.inventoryTitleLabel)
-                hud.inventoryTitleLabel.text = $"Мешочек героя ({loadout.TotalJunkCount()} предм.)";
+                hud.inventoryTitleLabel.text = $"Мешочек и экипировка ({loadout.TotalJunkCount()} предм.)";
             if (hud.invGoldLabel) hud.invGoldLabel.text = loadout.Gold.ToString();
             if (hud.invSilverLabel) hud.invSilverLabel.text = loadout.Silver.ToString();
             if (hud.invCopperLabel) hud.invCopperLabel.text = loadout.Copper.ToString();
 
-            if (hud.inventorySlots == null) return;
-            for (int i = 0; i < hud.inventorySlots.Length; i++)
+            if (hud.equipmentSlots != null)
             {
-                var slot = hud.inventorySlots[i];
-                bool hasStack = i < loadout.junkBag.Count && loadout.junkBag[i] != null && loadout.junkBag[i].count > 0;
-                if (!hasStack)
+                for (int i = 0; i < hud.equipmentSlots.Length; i++)
                 {
-                    if (slot.icon) { slot.icon.sprite = null; slot.icon.color = EmptySlotIconTint; }
+                    var slot = hud.equipmentSlots[i];
+                    var eq = loadout.equipment != null && i < loadout.equipment.Length ? loadout.equipment[i] : null;
+                    bool hasEq = eq != null && eq.hasItem;
+                    if (slot.icon)
+                    {
+                        slot.icon.sprite = hasEq ? eq.icon : null;
+                        slot.icon.color = (hasEq && eq.icon) ? Color.white : EmptySlotIconTint;
+                        slot.icon.preserveAspect = true;
+                    }
                     if (slot.countLabel) slot.countLabel.text = "";
-                    if (slot.borderImage) slot.borderImage.color = i == selectedInventoryIndex ? ItemBorderPalette.SelectedHighlight : ItemBorderPalette.Empty;
-                    if (slot.button) slot.button.interactable = false;
-                    continue;
+                    if (slot.borderImage)
+                    {
+                        slot.borderImage.color = i == selectedEquipIndex
+                            ? ItemBorderPalette.SelectedHighlight
+                            : (hasEq ? ItemBorderPalette.GetItemBorderColor(eq) : ItemBorderPalette.Empty);
+                    }
+                    if (slot.button) slot.button.interactable = hasEq;
                 }
+            }
 
-                var stack = loadout.junkBag[i];
-                var def = LootAndShopCatalog.GetJunk(stack.id);
-                if (slot.icon)
+            if (hud.inventorySlots != null)
+            {
+                for (int i = 0; i < hud.inventorySlots.Length; i++)
                 {
-                    slot.icon.sprite = def != null ? def.Icon : null;
-                    slot.icon.color = slot.icon.sprite ? Color.white : EmptySlotIconTint;
-                    slot.icon.preserveAspect = true;
+                    var slot = hud.inventorySlots[i];
+                    bool hasStack = i < loadout.junkBag.Count && loadout.junkBag[i] != null && loadout.junkBag[i].count > 0;
+                    if (!hasStack)
+                    {
+                        if (slot.icon) { slot.icon.sprite = null; slot.icon.color = EmptySlotIconTint; }
+                        if (slot.countLabel) slot.countLabel.text = "";
+                        if (slot.borderImage) slot.borderImage.color = i == selectedInventoryIndex ? ItemBorderPalette.SelectedHighlight : ItemBorderPalette.Empty;
+                        if (slot.button) slot.button.interactable = false;
+                        continue;
+                    }
+
+                    var stack = loadout.junkBag[i];
+                    var def = LootAndShopCatalog.GetJunk(stack.id);
+                    if (slot.icon)
+                    {
+                        slot.icon.sprite = def != null ? def.Icon : null;
+                        slot.icon.color = slot.icon.sprite ? Color.white : EmptySlotIconTint;
+                        slot.icon.preserveAspect = true;
+                    }
+                    if (slot.countLabel)
+                        slot.countLabel.text = "x" + stack.count;
+                    if (slot.borderImage)
+                        slot.borderImage.color = i == selectedInventoryIndex
+                            ? ItemBorderPalette.SelectedHighlight
+                            : ItemBorderPalette.GetJunkBorderColor(def);
+                    if (slot.button) slot.button.interactable = true;
                 }
-                if (slot.countLabel)
-                    slot.countLabel.text = "x" + stack.count;
-                if (slot.borderImage)
-                    slot.borderImage.color = i == selectedInventoryIndex
-                        ? ItemBorderPalette.SelectedHighlight
-                        : ItemBorderPalette.GetJunkBorderColor(def);
-                if (slot.button) slot.button.interactable = true;
             }
 
             if (hud.inventorySelectedInfoLabel)
             {
-                if (selectedInventoryIndex >= 0 && selectedInventoryIndex < loadout.junkBag.Count)
+                if (selectedEquipIndex >= 0 && loadout.equipment != null && selectedEquipIndex < loadout.equipment.Length &&
+                    loadout.equipment[selectedEquipIndex] != null && loadout.equipment[selectedEquipIndex].hasItem)
+                {
+                    hud.inventorySelectedInfoLabel.text = $"Экипировано: {loadout.equipment[selectedEquipIndex].title}";
+                }
+                else if (selectedInventoryIndex >= 0 && selectedInventoryIndex < loadout.junkBag.Count)
                 {
                     var st = loadout.junkBag[selectedInventoryIndex];
                     var def = LootAndShopCatalog.GetJunk(st.id);
@@ -1107,8 +1226,8 @@ namespace Zachet.Gameplay
                 else
                 {
                     hud.inventorySelectedInfoLabel.text = loadout.junkBag.Count > 0
-                        ? "Выберите предмет, чтобы узнать его стоимость у торговца."
-                        : "Мешочек пуст. Убивайте существ и собирайте трофеи.";
+                        ? "Выберите предмет или броню, чтобы посмотреть описание."
+                        : "Мешочек пуст. Покупайте броню в лавке и собирайте трофеи.";
                 }
             }
         }
@@ -1116,6 +1235,14 @@ namespace Zachet.Gameplay
         public void SelectInventorySlot(int index)
         {
             selectedInventoryIndex = index;
+            selectedEquipIndex = -1;
+            RefreshInventoryWindow();
+        }
+
+        public void SelectEquipmentSlot(int index)
+        {
+            selectedEquipIndex = index;
+            selectedInventoryIndex = -1;
             RefreshInventoryWindow();
         }
 
@@ -1141,7 +1268,9 @@ namespace Zachet.Gameplay
             if (!loadout.TrySpendGold(price)) return false;
             bool granted = offer.upgrade != ShopUpgrade.None
                 ? loadout.TryUpgrade(offer.upgrade)
-                : loadout.TryAddItem(LootAndShopCatalog.CreateItemById(offer.itemId), out _);
+                : (offer.equipSlot != EquipmentSlotType.None
+                    ? loadout.TryEquipItem(LootAndShopCatalog.CreateItemById(offer.itemId), out _)
+                    : loadout.TryAddItem(LootAndShopCatalog.CreateItemById(offer.itemId), out _));
             if (!granted)
             {
                 loadout.AddGold(price);
@@ -1230,6 +1359,10 @@ namespace Zachet.Gameplay
         public void OnInventorySlot17Clicked() => SelectInventorySlot(17);
         public void OnInventorySlot18Clicked() => SelectInventorySlot(18);
         public void OnInventorySlot19Clicked() => SelectInventorySlot(19);
+        public void OnEquipSlot0Clicked() => SelectEquipmentSlot(0);
+        public void OnEquipSlot1Clicked() => SelectEquipmentSlot(1);
+        public void OnEquipSlot2Clicked() => SelectEquipmentSlot(2);
+        public void OnEquipSlot3Clicked() => SelectEquipmentSlot(3);
 
         public void OnShopToggleClicked() => ToggleShop();
         public void OnShopCloseClicked() => CloseShop();
@@ -1260,6 +1393,9 @@ namespace Zachet.Gameplay
             WorldLootDrop.ClearAll();
             CorpseLootContainer.ClearAll();
             if (fallbackBiome) Destroy(fallbackBiome);
+            for (int i = 0; i < runtimeExtraBiomes.Count; i++)
+                if (runtimeExtraBiomes[i]) Destroy(runtimeExtraBiomes[i]);
+            runtimeExtraBiomes.Clear();
         }
     }
 }
