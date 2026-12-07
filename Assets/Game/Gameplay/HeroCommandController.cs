@@ -27,27 +27,43 @@ namespace Zachet.Gameplay
         public CommandCursorMode CursorMode { get; private set; } = CommandCursorMode.Normal;
         public int PendingSlotIndex { get; private set; } = -1;
         public string StatusMessage { get; private set; } = "";
+        public bool InputBlockedByModal { get; set; }
+        public int HoveredAbilitySlot { get; set; } = -1;
+        public int HoveredItemSlot { get; set; } = -1;
 
         public bool IsControllableHeroSelected =>
             SelectedUnit != null && SelectedUnit.IsAlive && SelectedUnit.team == UnitTeam.Player;
 
         // Queued Warcraft orders on the controllable hero
         GameplayUnit attackOrderTarget;
+        WorldLootDrop lootOrderTarget;
         bool hasMoveOrder;
         bool isAttackMoveOrder;
         Vector3 moveOrderDestination;
         float statusClearTime;
 
-        // Ground visual rings (3D world LineRenderers, not UI)
+        // Ground visual rings & skill range indicators (3D world Meshes + LineRenderers, not UI)
         LineRenderer selectionRing;
         LineRenderer selectionRipple;
         LineRenderer rangeRing;
+        LineRenderer rangeRingOuter;
+        MeshFilter rangeFillFilter;
+        MeshRenderer rangeFillRenderer;
+        Mesh rangeFillMesh;
         LineRenderer aimCorridorLeft;
         LineRenderer aimCorridorRight;
+        LineRenderer aimPathLine;
+        LineRenderer aimArrowHead;
+        MeshFilter aimCorridorFillFilter;
+        MeshRenderer aimCorridorFillRenderer;
+        Mesh aimCorridorFillMesh;
         LineRenderer targetCursorRing;
+        LineRenderer targetEnemyRing;
         Material ringMaterial;
+        Material fillMaterial;
 
-        static readonly Key[] ItemHotkeys = { Key.Z, Key.X, Key.C, Key.V, Key.B, Key.N };
+        const int RangeSegments = 96;
+        const int CorridorSegments = 36;
 
         void Awake()
         {
@@ -57,6 +73,9 @@ namespace Zachet.Gameplay
         void OnDestroy()
         {
             if (ringMaterial) Destroy(ringMaterial);
+            if (fillMaterial) Destroy(fillMaterial);
+            if (rangeFillMesh) Destroy(rangeFillMesh);
+            if (aimCorridorFillMesh) Destroy(aimCorridorFillMesh);
         }
 
         public void BindPlayerHero(GameplayUnit hero)
@@ -198,6 +217,14 @@ namespace Zachet.Gameplay
             bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
             bool altOrbit = kb != null && kb.leftAltKey.isPressed;
 
+            if (InputBlockedByModal)
+            {
+                if (playerHero && playerHero.TryGetComponent<HeroMotor>(out var modalMotor))
+                    modalMotor.SetMoveInput(Vector3.zero);
+                UpdateWorldVisuals(mouse);
+                return;
+            }
+
             // F1 or Space quickly selects own hero (as in Warcraft 3 / Dota)
             if (kb != null && (kb.f1Key.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame))
                 SelectOwnHero();
@@ -210,7 +237,7 @@ namespace Zachet.Gameplay
             else
             {
                 // Hero is NOT selected: stop direct WASD input on playerHero and only allow unit selection clicks
-                if (playerHero && playerHero.TryGetComponent<HeroMotor>(out var idleMotor) && !hasMoveOrder && !attackOrderTarget)
+                if (playerHero && playerHero.TryGetComponent<HeroMotor>(out var idleMotor) && !hasMoveOrder && !attackOrderTarget && !lootOrderTarget)
                     idleMotor.SetMoveInput(Vector3.zero);
 
                 if (!overUi && !altOrbit && mouse != null && mouse.leftButton.wasPressedThisFrame)
@@ -247,24 +274,34 @@ namespace Zachet.Gameplay
                 Vector3 moveDir = (fwd * wasd.y + right * wasd.x).normalized;
                 if (motor) motor.SetMoveInput(moveDir);
             }
-            else if (!hasMoveOrder && !attackOrderTarget)
+            else if (!hasMoveOrder && !attackOrderTarget && !lootOrderTarget)
             {
                 if (motor) motor.SetMoveInput(Vector3.zero);
             }
 
-            // Ability, Attack & Item hotkeys routed into the selected hero
+            // Ability, Attack, Item & Taunt hotkeys guaranteed never to overlap movement keys
             if (kb != null)
             {
-                if (kb.fKey.wasPressedThisFrame) EnterAttackTargetMode();
-                if (kb.qKey.wasPressedThisFrame) ActivateAbilitySlot(0);
-                if (kb.wKey.wasPressedThisFrame) ActivateAbilitySlot(1);
-                for (int i = 0; i < ItemHotkeys.Length; i++)
-                    if (kb[ItemHotkeys[i]].wasPressedThisFrame) ActivateItemSlot(i);
+                if (kb[GameplayKeybinds.AttackKey].wasPressedThisFrame) EnterAttackTargetMode();
+                for (int i = 0; i < GameplayKeybinds.AbilityKeys.Length; i++)
+                {
+                    Key abKey = GameplayKeybinds.GetAbilityKey(i);
+                    if (abKey != Key.None && kb[abKey].wasPressedThisFrame)
+                        ActivateAbilitySlot(i);
+                }
+                for (int i = 0; i < GameplayKeybinds.ItemKeys.Length; i++)
+                {
+                    Key itKey = GameplayKeybinds.GetItemKey(i);
+                    if (itKey != Key.None && kb[itKey].wasPressedThisFrame)
+                        ActivateItemSlot(i);
+                }
+                if (kb[GameplayKeybinds.TauntKey].wasPressedThisFrame)
+                    hero.GetComponent<HeroAnimation>()?.PlayAction(HeroAnimation.Taunt, 1.35f, 0.08f, canCancelByMove: true);
             }
 
             if (mouse == null || altOrbit) return;
 
-            // Right-Click cancels active cursor targeting, or issues Warcraft smart Attack / Move orders
+            // Right-Click cancels active cursor targeting, or issues Warcraft smart Attack / Loot / Move orders
             if (mouse.rightButton.wasPressedThisFrame)
             {
                 if (CursorMode != CommandCursorMode.Normal)
@@ -281,9 +318,17 @@ namespace Zachet.Gameplay
                     {
                         IssueAttackUnitOrder(clickedUnit);
                     }
-                    else if (TryRaycastTerrain(screenPos, out Vector3 groundPt))
+                    else
                     {
-                        IssueMoveOrder(groundPt, attackMove: false);
+                        var clickedLoot = WorldLootDrop.PickAtScreen(viewCamera, screenPos);
+                        if (clickedLoot)
+                        {
+                            IssueLootOrder(clickedLoot);
+                        }
+                        else if (TryRaycastTerrain(screenPos, out Vector3 groundPt))
+                        {
+                            IssueMoveOrder(groundPt, attackMove: false);
+                        }
                     }
                 }
                 return;
@@ -357,6 +402,15 @@ namespace Zachet.Gameplay
         void IssueAttackUnitOrder(GameplayUnit target)
         {
             attackOrderTarget = target;
+            lootOrderTarget = null;
+            hasMoveOrder = false;
+            isAttackMoveOrder = false;
+        }
+
+        void IssueLootOrder(WorldLootDrop drop)
+        {
+            attackOrderTarget = null;
+            lootOrderTarget = drop;
             hasMoveOrder = false;
             isAttackMoveOrder = false;
         }
@@ -364,6 +418,7 @@ namespace Zachet.Gameplay
         void IssueMoveOrder(Vector3 destination, bool attackMove)
         {
             attackOrderTarget = null;
+            lootOrderTarget = null;
             hasMoveOrder = true;
             isAttackMoveOrder = attackMove;
             moveOrderDestination = destination;
@@ -372,6 +427,7 @@ namespace Zachet.Gameplay
         void ClearOrders()
         {
             attackOrderTarget = null;
+            lootOrderTarget = null;
             hasMoveOrder = false;
             isAttackMoveOrder = false;
         }
@@ -381,6 +437,23 @@ namespace Zachet.Gameplay
             if (!playerHero || !playerHero.IsControllable) return;
             var motor = playerHero.GetComponent<HeroMotor>();
             if (!motor || !motor.CanMove) return;
+
+            if (lootOrderTarget)
+            {
+                Vector3 toLoot = lootOrderTarget.transform.position - playerHero.transform.position;
+                toLoot.y = 0f;
+                if (toLoot.magnitude <= lootOrderTarget.pickupRadius)
+                {
+                    lootOrderTarget.CollectBy(playerHero);
+                    lootOrderTarget = null;
+                    motor.SetMoveInput(Vector3.zero);
+                }
+                else
+                {
+                    motor.SetMoveInput(toLoot.normalized);
+                }
+                return;
+            }
 
             if (attackOrderTarget)
             {
@@ -549,13 +622,40 @@ namespace Zachet.Gameplay
             var sh = Resources.Load<Shader>("Effects/SelectionRing");
             if (!sh) sh = Shader.Find("Sprites/Default");
             ringMaterial = new Material(sh);
+            fillMaterial = new Material(sh);
 
             selectionRing = BuildGroundLoop("SelectionRing", 64, 0.09f);
             selectionRipple = BuildGroundLoop("SelectionRipple", 64, 0.055f);
-            rangeRing = BuildGroundLoop("CastRangeRing", 84, 0.07f);
-            targetCursorRing = BuildGroundLoop("TargetCursorRing", 36, 0.075f);
-            aimCorridorLeft = BuildGroundSegment("HookAimLeft", 0.07f);
-            aimCorridorRight = BuildGroundSegment("HookAimRight", 0.07f);
+            rangeRing = BuildGroundLoop("CastRangeRing", RangeSegments, 0.16f);
+            rangeRingOuter = BuildGroundLoop("CastRangeRingOuter", RangeSegments, 0.30f);
+            targetCursorRing = BuildGroundLoop("TargetCursorRing", 44, 0.12f);
+            targetEnemyRing = BuildGroundLoop("TargetEnemyRing", 44, 0.14f);
+            aimCorridorLeft = BuildGroundSegment("HookAimLeft", CorridorSegments, 0.12f);
+            aimCorridorRight = BuildGroundSegment("HookAimRight", CorridorSegments, 0.12f);
+            aimPathLine = BuildGroundSegment("AimPathLine", CorridorSegments, 0.11f);
+            aimArrowHead = BuildGroundSegment("AimArrowHead", 3, 0.13f);
+
+            rangeFillMesh = new Mesh { name = "RangeFillMesh" };
+            var fillObj = new GameObject("CastRangeFill");
+            fillObj.transform.SetParent(transform, false);
+            rangeFillFilter = fillObj.AddComponent<MeshFilter>();
+            rangeFillFilter.sharedMesh = rangeFillMesh;
+            rangeFillRenderer = fillObj.AddComponent<MeshRenderer>();
+            rangeFillRenderer.sharedMaterial = fillMaterial;
+            rangeFillRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            rangeFillRenderer.receiveShadows = false;
+            rangeFillRenderer.enabled = false;
+
+            aimCorridorFillMesh = new Mesh { name = "AimCorridorFillMesh" };
+            var corrObj = new GameObject("AimCorridorFill");
+            corrObj.transform.SetParent(transform, false);
+            aimCorridorFillFilter = corrObj.AddComponent<MeshFilter>();
+            aimCorridorFillFilter.sharedMesh = aimCorridorFillMesh;
+            aimCorridorFillRenderer = corrObj.AddComponent<MeshRenderer>();
+            aimCorridorFillRenderer.sharedMaterial = fillMaterial;
+            aimCorridorFillRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            aimCorridorFillRenderer.receiveShadows = false;
+            aimCorridorFillRenderer.enabled = false;
         }
 
         LineRenderer BuildGroundLoop(string objName, int count, float width)
@@ -576,7 +676,7 @@ namespace Zachet.Gameplay
             return lr;
         }
 
-        LineRenderer BuildGroundSegment(string objName, float width)
+        LineRenderer BuildGroundSegment(string objName, int count, float width)
         {
             var go = new GameObject(objName);
             go.transform.SetParent(transform, false);
@@ -585,7 +685,7 @@ namespace Zachet.Gameplay
             lr.sharedMaterial = ringMaterial;
             lr.useWorldSpace = true;
             lr.loop = false;
-            lr.positionCount = 16;
+            lr.positionCount = count;
             lr.widthMultiplier = width;
             lr.alignment = LineAlignment.TransformZ;
             lr.shadowCastingMode = ShadowCastingMode.Off;
@@ -604,12 +704,12 @@ namespace Zachet.Gameplay
                     : new Color(0.98f, 0.22f, 0.16f, 0.72f);
                 float baseR = SelectedUnit.collisionRadius * 1.55f;
                 float breath = 1f + Mathf.Sin(Time.time * 4f) * 0.045f;
-                DrawTerrainCircle(selectionRing, SelectedUnit.transform.position, baseR * breath, col);
+                DrawTerrainCircle(selectionRing, SelectedUnit.transform.position, baseR * breath, col, 0.08f);
 
                 float phase = Mathf.Repeat(Time.time * 0.8f, 1f);
                 Color rippleCol = col;
                 rippleCol.a *= (1f - phase) * (1f - phase) * 0.75f;
-                DrawTerrainCircle(selectionRipple, SelectedUnit.transform.position, baseR * (1f + phase * 0.8f), rippleCol);
+                DrawTerrainCircle(selectionRipple, SelectedUnit.transform.position, baseR * (1f + phase * 0.8f), rippleCol, 0.08f);
             }
             else
             {
@@ -617,38 +717,95 @@ namespace Zachet.Gameplay
                 if (selectionRipple) selectionRipple.enabled = false;
             }
 
-            // 2. Targeting Range, Hook Aim Corridor & Warcraft Attack Reticle
+            // 2. Targeting Range, Hook Aim Corridor, Clamped Point Preview & Hover Preview
             rangeRing.enabled = false;
+            rangeRingOuter.enabled = false;
             targetCursorRing.enabled = false;
+            targetEnemyRing.enabled = false;
             aimCorridorLeft.enabled = false;
             aimCorridorRight.enabled = false;
+            aimPathLine.enabled = false;
+            aimArrowHead.enabled = false;
+            if (rangeFillRenderer) rangeFillRenderer.enabled = false;
+            if (aimCorridorFillRenderer) aimCorridorFillRenderer.enabled = false;
 
-            if (!IsControllableHeroSelected || CursorMode == CommandCursorMode.Normal || mouse == null)
+            if (!IsControllableHeroSelected) return;
+
+            // Hover range preview over HUD slots when cursor is not already in a targeting mode
+            if (CursorMode == CommandCursorMode.Normal)
+            {
+                if (HoveredAbilitySlot >= 0 && SelectedUnit.TryGetComponent<HeroLoadout>(out var hLoadout) &&
+                    hLoadout.abilities != null && HoveredAbilitySlot < hLoadout.abilities.Length)
+                {
+                    var ab = hLoadout.abilities[HoveredAbilitySlot];
+                    if (ab != null && ab.castRange > 0.1f)
+                    {
+                        Color col = new Color(0.40f, 0.92f, 0.62f, 0.78f);
+                        DrawRangeIndicator(SelectedUnit.transform.position, ab.castRange, col);
+                    }
+                }
+                else if (HoveredItemSlot >= 0 && SelectedUnit.TryGetComponent<HeroLoadout>(out var hiLoadout) &&
+                         hiLoadout.items != null && HoveredItemSlot < hiLoadout.items.Length)
+                {
+                    var it = hiLoadout.items[HoveredItemSlot];
+                    if (it != null && it.hasItem && it.castRange > 0.1f)
+                    {
+                        Color col = new Color(0.95f, 0.78f, 0.34f, 0.78f);
+                        DrawRangeIndicator(SelectedUnit.transform.position, it.castRange, col);
+                    }
+                }
                 return;
+            }
 
+            if (mouse == null) return;
             bool hasCursorPt = TryRaycastTerrain(mouse.position.ReadValue(), out Vector3 cursorPt);
 
             if (CursorMode == CommandCursorMode.AttackTarget)
             {
-                Color atkCol = new Color(1f, 0.30f, 0.20f, 0.75f);
-                DrawTerrainCircle(rangeRing, SelectedUnit.transform.position, SelectedUnit.attackRange + SelectedUnit.collisionRadius, atkCol);
+                Color atkCol = new Color(1f, 0.32f, 0.22f, 0.85f);
+                DrawRangeIndicator(SelectedUnit.transform.position, SelectedUnit.attackRange + SelectedUnit.collisionRadius, atkCol);
                 if (hasCursorPt)
-                    DrawTerrainCircle(targetCursorRing, cursorPt, 0.85f, atkCol);
+                    DrawTerrainCircle(targetCursorRing, cursorPt, 0.85f, atkCol, 0.18f);
             }
             else if (CursorMode == CommandCursorMode.AbilityTarget &&
                      SelectedUnit.TryGetComponent<HeroLoadout>(out var loadout) &&
                      PendingSlotIndex >= 0 && PendingSlotIndex < loadout.abilities.Length)
             {
                 var ab = loadout.abilities[PendingSlotIndex];
-                Color abCol = new Color(0.42f, 0.96f, 0.48f, 0.75f);
-                DrawTerrainCircle(rangeRing, SelectedUnit.transform.position, ab.castRange, abCol);
+                Color abCol = new Color(0.36f, 0.96f, 0.48f, 0.85f);
+                DrawRangeIndicator(SelectedUnit.transform.position, ab.castRange, abCol);
+
                 if (hasCursorPt && PendingSlotIndex == 0 && SelectedUnit.TryGetComponent<MeatHookAbility>(out var hook))
                 {
+                    Vector3 origin = SelectedUnit.transform.position;
                     Vector3 dir = hook.AimDirection(cursorPt);
                     Vector3 perp = Vector3.Cross(Vector3.up, dir) * hook.hitRadius;
-                    DrawTerrainSegment(aimCorridorLeft, SelectedUnit.transform.position - perp, SelectedUnit.transform.position - perp + dir * hook.range, abCol);
-                    DrawTerrainSegment(aimCorridorRight, SelectedUnit.transform.position + perp, SelectedUnit.transform.position + perp + dir * hook.range, abCol);
-                    DrawTerrainCircle(targetCursorRing, cursorPt, hook.hitRadius, abCol);
+                    Vector3 endPos = origin + dir * hook.range;
+
+                    var firstHit = FindFirstUnitInLine(SelectedUnit, origin, dir, hook.range, hook.hitRadius, out float hitDist);
+                    bool willHitEnemy = firstHit != null && firstHit.team != SelectedUnit.team;
+                    Color corrCol = willHitEnemy
+                        ? new Color(1f, 0.48f, 0.22f, 0.92f)
+                        : new Color(0.45f, 0.98f, 0.56f, 0.85f);
+
+                    float effectiveLen = firstHit ? Mathf.Clamp(hitDist, 0.6f, hook.range) : hook.range;
+                    Vector3 corrEnd = origin + dir * effectiveLen;
+
+                    DrawTerrainSegment(aimCorridorLeft, origin - perp, corrEnd - perp, corrCol, 0.20f);
+                    DrawTerrainSegment(aimCorridorRight, origin + perp, corrEnd + perp, corrCol, 0.20f);
+                    DrawTerrainCorridorFill(origin, dir, effectiveLen, hook.hitRadius, new Color(corrCol.r, corrCol.g, corrCol.b, 0.18f));
+                    DrawTerrainArrowHead(corrEnd, dir, hook.hitRadius * 1.15f, corrCol);
+
+                    Vector3 clampedCursor = ClampPlanarDistance(origin, cursorPt, hook.range);
+                    DrawTerrainCircle(targetCursorRing, clampedCursor, hook.hitRadius, corrCol, 0.20f);
+
+                    if (firstHit)
+                    {
+                        Color hitCol = firstHit.team != SelectedUnit.team
+                            ? new Color(1f, 0.30f, 0.22f, 0.95f)
+                            : new Color(0.95f, 0.85f, 0.32f, 0.95f);
+                        DrawTerrainCircle(targetEnemyRing, firstHit.transform.position, firstHit.collisionRadius * 1.45f, hitCol, 0.22f);
+                    }
                 }
             }
             else if (CursorMode == CommandCursorMode.ItemTarget &&
@@ -656,14 +813,170 @@ namespace Zachet.Gameplay
                      PendingSlotIndex >= 0 && PendingSlotIndex < itemLoadout.items.Length)
             {
                 var it = itemLoadout.items[PendingSlotIndex];
-                Color itCol = new Color(0.95f, 0.78f, 0.34f, 0.78f);
-                DrawTerrainCircle(rangeRing, SelectedUnit.transform.position, it.castRange, itCol);
+                Color itCol = new Color(0.96f, 0.80f, 0.34f, 0.85f);
+                DrawRangeIndicator(SelectedUnit.transform.position, it.castRange, itCol);
                 if (hasCursorPt)
-                    DrawTerrainCircle(targetCursorRing, cursorPt, 1.8f, itCol);
+                {
+                    Vector3 origin = SelectedUnit.transform.position;
+                    Vector3 flat = cursorPt - origin;
+                    flat.y = 0f;
+                    bool outOfRange = flat.magnitude > it.castRange;
+                    Vector3 landing = ClampPlanarDistance(origin, cursorPt, it.castRange);
+                    Color markerCol = outOfRange ? new Color(1f, 0.50f, 0.22f, 0.92f) : itCol;
+
+                    DrawTerrainSegment(aimPathLine, origin, landing, markerCol, 0.18f);
+                    DrawTerrainCircle(targetCursorRing, landing, 4.5f, markerCol, 0.20f);
+                    DrawTerrainCircle(targetEnemyRing, landing, 0.75f, Color.white, 0.22f);
+                }
             }
         }
 
-        static void DrawTerrainCircle(LineRenderer lr, Vector3 center, float radius, Color color)
+        void DrawRangeIndicator(Vector3 center, float radius, Color color)
+        {
+            if (radius <= 0.05f) return;
+            DrawTerrainCircle(rangeRing, center, radius, color, 0.18f);
+            Color outerCol = new Color(color.r, color.g, color.b, color.a * 0.28f);
+            DrawTerrainCircle(rangeRingOuter, center, radius + 0.14f, outerCol, 0.15f);
+            DrawTerrainRangeFill(center, radius, new Color(color.r, color.g, color.b, 0.09f));
+        }
+
+        void DrawTerrainRangeFill(Vector3 center, float radius, Color fillColor)
+        {
+            if (!rangeFillMesh || !rangeFillRenderer) return;
+            const int segs = 48;
+            var verts = new Vector3[segs + 1];
+            var cols = new Color[segs + 1];
+            var tris = new int[segs * 3];
+
+            var stage = GameplayStageLandscape.Instance;
+            float cy = stage ? stage.Height(center.x, center.z) + 0.11f : center.y + 0.11f;
+            verts[0] = new Vector3(center.x, cy, center.z);
+            cols[0] = new Color(fillColor.r, fillColor.g, fillColor.b, fillColor.a * 0.25f);
+
+            for (int i = 0; i < segs; i++)
+            {
+                float a = i * Mathf.PI * 2f / segs;
+                float wx = center.x + Mathf.Cos(a) * radius;
+                float wz = center.z + Mathf.Sin(a) * radius;
+                float wy = stage ? stage.Height(wx, wz) + 0.11f : center.y + 0.11f;
+                verts[i + 1] = new Vector3(wx, wy, wz);
+                cols[i + 1] = fillColor;
+
+                int next = (i + 1) % segs;
+                tris[i * 3] = 0;
+                tris[i * 3 + 1] = next + 1;
+                tris[i * 3 + 2] = i + 1;
+            }
+
+            rangeFillMesh.Clear();
+            rangeFillMesh.vertices = verts;
+            rangeFillMesh.colors = cols;
+            rangeFillMesh.triangles = tris;
+            rangeFillMesh.RecalculateBounds();
+            rangeFillRenderer.enabled = true;
+        }
+
+        void DrawTerrainCorridorFill(Vector3 origin, Vector3 dir, float length, float halfWidth, Color fillColor)
+        {
+            if (!aimCorridorFillMesh || !aimCorridorFillRenderer) return;
+            const int steps = 16;
+            var verts = new Vector3[(steps + 1) * 2];
+            var cols = new Color[(steps + 1) * 2];
+            var tris = new int[steps * 6];
+            Vector3 perp = Vector3.Cross(Vector3.up, dir).normalized * halfWidth;
+            var stage = GameplayStageLandscape.Instance;
+
+            for (int i = 0; i <= steps; i++)
+            {
+                float t = i / (float)steps;
+                Vector3 c = origin + dir * (length * t);
+                Vector3 l = c - perp;
+                Vector3 r = c + perp;
+                l.y = stage ? stage.Height(l.x, l.z) + 0.13f : origin.y + 0.13f;
+                r.y = stage ? stage.Height(r.x, r.z) + 0.13f : origin.y + 0.13f;
+                verts[i * 2] = l;
+                verts[i * 2 + 1] = r;
+                cols[i * 2] = fillColor;
+                cols[i * 2 + 1] = fillColor;
+
+                if (i < steps)
+                {
+                    int b = i * 2;
+                    int ti = i * 6;
+                    tris[ti] = b;
+                    tris[ti + 1] = b + 2;
+                    tris[ti + 2] = b + 1;
+                    tris[ti + 3] = b + 1;
+                    tris[ti + 4] = b + 2;
+                    tris[ti + 5] = b + 3;
+                }
+            }
+
+            aimCorridorFillMesh.Clear();
+            aimCorridorFillMesh.vertices = verts;
+            aimCorridorFillMesh.colors = cols;
+            aimCorridorFillMesh.triangles = tris;
+            aimCorridorFillMesh.RecalculateBounds();
+            aimCorridorFillRenderer.enabled = true;
+        }
+
+        void DrawTerrainArrowHead(Vector3 tipCenter, Vector3 dir, float size, Color color)
+        {
+            if (!aimArrowHead) return;
+            Vector3 perp = Vector3.Cross(Vector3.up, dir).normalized;
+            Vector3 tip = tipCenter + dir * (size * 0.45f);
+            Vector3 leftWing = tipCenter - dir * (size * 0.55f) - perp * size;
+            Vector3 rightWing = tipCenter - dir * (size * 0.55f) + perp * size;
+
+            var stage = GameplayStageLandscape.Instance;
+            leftWing.y = stage ? stage.Height(leftWing.x, leftWing.z) + 0.21f : tipCenter.y + 0.21f;
+            tip.y = stage ? stage.Height(tip.x, tip.z) + 0.21f : tipCenter.y + 0.21f;
+            rightWing.y = stage ? stage.Height(rightWing.x, rightWing.z) + 0.21f : tipCenter.y + 0.21f;
+
+            aimArrowHead.startColor = aimArrowHead.endColor = color;
+            aimArrowHead.SetPosition(0, leftWing);
+            aimArrowHead.SetPosition(1, tip);
+            aimArrowHead.SetPosition(2, rightWing);
+            aimArrowHead.enabled = true;
+        }
+
+        static Vector3 ClampPlanarDistance(Vector3 origin, Vector3 target, float maxRange)
+        {
+            Vector3 flat = target - origin;
+            flat.y = 0f;
+            if (flat.magnitude > maxRange && maxRange > 0.01f)
+                flat = flat.normalized * maxRange;
+            Vector3 result = origin + flat;
+            if (GameplayStageLandscape.Instance)
+                result.y = GameplayStageLandscape.Instance.Height(result.x, result.z);
+            return result;
+        }
+
+        static GameplayUnit FindFirstUnitInLine(GameplayUnit caster, Vector3 origin, Vector3 dir, float range, float hitRadius, out float bestAlong)
+        {
+            GameplayUnit best = null;
+            bestAlong = range;
+            var all = GameplayUnit.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var u = all[i];
+                if (!u || u == caster || !u.IsAlive || u.IsHooked) continue;
+                Vector3 rel = u.transform.position - origin;
+                rel.y = 0f;
+                float along = Vector3.Dot(rel, dir);
+                if (along < 0.2f || along > range) continue;
+                float r = hitRadius + u.collisionRadius;
+                float perpSq = (rel - dir * along).sqrMagnitude;
+                if (perpSq <= r * r && along < bestAlong)
+                {
+                    bestAlong = along;
+                    best = u;
+                }
+            }
+            return best;
+        }
+
+        static void DrawTerrainCircle(LineRenderer lr, Vector3 center, float radius, Color color, float heightOffset = 0.08f)
         {
             if (!lr) return;
             lr.startColor = lr.endColor = color;
@@ -674,13 +987,13 @@ namespace Zachet.Gameplay
                 float a = i * Mathf.PI * 2f / n;
                 float wx = center.x + Mathf.Cos(a) * radius;
                 float wz = center.z + Mathf.Sin(a) * radius;
-                float wy = stage ? stage.Height(wx, wz) + 0.08f : center.y + 0.08f;
+                float wy = stage ? stage.Height(wx, wz) + heightOffset : center.y + heightOffset;
                 lr.SetPosition(i, new Vector3(wx, wy, wz));
             }
             lr.enabled = true;
         }
 
-        static void DrawTerrainSegment(LineRenderer lr, Vector3 start, Vector3 end, Color color)
+        static void DrawTerrainSegment(LineRenderer lr, Vector3 start, Vector3 end, Color color, float heightOffset = 0.14f)
         {
             if (!lr) return;
             lr.startColor = lr.endColor = color;
@@ -690,7 +1003,7 @@ namespace Zachet.Gameplay
             {
                 float t = i / (float)(n - 1);
                 Vector3 p = Vector3.Lerp(start, end, t);
-                p.y = stage ? stage.Height(p.x, p.z) + 0.14f : p.y + 0.14f;
+                p.y = stage ? stage.Height(p.x, p.z) + heightOffset : p.y + heightOffset;
                 lr.SetPosition(i, p);
             }
             lr.enabled = true;

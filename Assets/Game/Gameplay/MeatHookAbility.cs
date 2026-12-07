@@ -318,7 +318,7 @@ namespace Zachet.Gameplay
             if (retractStopClip && audioSource) audioSource.PlayOneShot(retractStopClip);
             state = HookState.Ready;
             readyAt = Time.time + cooldown;
-            anim?.PlayAction(HeroAnimation.HookEnd, 0.4f, 0.08f);
+            anim?.PlayAction(HeroAnimation.HookEnd, 0.42f, 0.08f, canCancelByMove: true);
         }
 
         public void CancelHook()

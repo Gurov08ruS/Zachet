@@ -15,7 +15,7 @@ namespace Zachet.Gameplay
         HeroAnimation anim;
         MeatHookAbility hook;
 
-        public float EffectiveMoveSpeed => baseMoveSpeed * (unit ? unit.moveSpeedMultiplier : 1f);
+        public float EffectiveMoveSpeed => baseMoveSpeed * (unit ? unit.moveSpeedMultiplier * (1f + unit.bonusMoveSpeedFraction) : 1f);
         public bool CanMove => (!unit || unit.IsControllable) && (!hook || !hook.IsBusy);
 
         void Awake()

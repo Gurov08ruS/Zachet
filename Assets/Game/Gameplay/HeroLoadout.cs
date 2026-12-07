@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -50,21 +51,30 @@ namespace Zachet.Gameplay
         public float bonusIntelligence;
         public float bonusFlatMana;
         public float bonusArmor;
+        [Range(0f, 75f)] public float bonusEvasionPercent;
+        public float bonusMoveSpeedFraction;
+        public float healAmount;
+        public bool isConsumable;
+        public int charges;
         public Sprite icon;
         [NonSerialized] public float readyAt;
     }
 
     /// <summary>
-    /// Holds the hero's ordered abilities (ACTIVES first, PASSIVES second) and 6 inventory items after abilities.
-    /// Applies passive & item stat bonuses and executes active skills & items using Strength damage scaling.
+    /// Holds the hero's ordered abilities (ACTIVES first, PASSIVES second), 6 inventory items,
+    /// gold currency, and sellable monster junk trophies.
     /// </summary>
     public sealed class HeroLoadout : MonoBehaviour
     {
-        public const int AbilitySlotCount = 4; // 2 Actives (Q, W) followed by 2 Passives
-        public const int ItemSlotCount = 6;    // Z, X, C, V, B, N
+        public const int AbilitySlotCount = 4; // 2 Actives (Q, E) followed by 2 Passives - never overlaps WASD!
+        public const int ItemSlotCount = 6;    // 1..6
 
         public AbilitySlotData[] abilities = new AbilitySlotData[AbilitySlotCount];
         public ItemSlotData[] items = new ItemSlotData[ItemSlotCount];
+        public readonly List<JunkStack> junkBag = new List<JunkStack>();
+
+        public int Gold { get; private set; } = 120;
+        public int FleshHeapKills => fleshHeapKills;
 
         GameplayUnit unit;
         MeatHookAbility hook;
@@ -106,7 +116,7 @@ namespace Zachet.Gameplay
                 {
                     id = "meat_hook",
                     title = "Мясной хук",
-                    hotkey = "Q",
+                    hotkey = GameplayKeybinds.AbilityLabel(0),
                     isPassive = false,
                     targeting = SlotTargetingMode.PointTarget,
                     damageType = DamageType.Pure,
@@ -120,7 +130,7 @@ namespace Zachet.Gameplay
                 {
                     id = "rot",
                     title = "Зловоние",
-                    hotkey = "W",
+                    hotkey = GameplayKeybinds.AbilityLabel(1),
                     isPassive = false,
                     targeting = SlotTargetingMode.InstantOrToggle,
                     damageType = DamageType.Magical,
@@ -155,64 +165,163 @@ namespace Zachet.Gameplay
                 }
             };
 
-            string[] itemKeys = { "Z", "X", "C", "V", "B", "N" };
             items = new ItemSlotData[ItemSlotCount];
             for (int i = 0; i < ItemSlotCount; i++)
-                items[i] = new ItemSlotData { hotkey = itemKeys[i], hasItem = false };
+                items[i] = new ItemSlotData { hotkey = GameplayKeybinds.ItemLabel(i), hasItem = false };
 
-            // Starter items demonstrating attribute bonuses & +1 item damage per Strength
-            items[0] = new ItemSlotData
-            {
-                id = "ogre_axe",
-                title = "Топор огра (+10 Силы)",
-                hotkey = "Z",
-                hasItem = true,
-                targeting = SlotTargetingMode.Passive,
-                bonusStrength = 10f,
-                icon = Resources.Load<Sprite>("PudgeWars/Icons/ogre_axe")
-            };
-            items[1] = new ItemSlotData
-            {
-                id = "overwhelming_blink",
-                title = "Кровавый скачок",
-                hotkey = "X",
-                hasItem = true,
-                targeting = SlotTargetingMode.PointTarget,
-                damageType = DamageType.Physical,
-                baseDamage = 95f, // +1 per Strength!
-                manaCost = 45f,
-                cooldown = 10f,
-                castRange = 11f,
-                bonusStrength = 6f,
-                icon = Resources.Load<Sprite>("PudgeWars/Icons/overwhelming_blink")
-            };
-            items[2] = new ItemSlotData
-            {
-                id = "arcane_boots",
-                title = "Сапоги чародея",
-                hotkey = "C",
-                hasItem = true,
-                targeting = SlotTargetingMode.InstantOrToggle,
-                manaRestore = 175f,
-                cooldown = 16f,
-                bonusFlatMana = 150f,
-                bonusIntelligence = 4f,
-                icon = Resources.Load<Sprite>("PudgeWars/Icons/arcane_boots")
-            };
-            items[3] = new ItemSlotData
-            {
-                id = "sange",
-                title = "Сандж (+8 Силы, +6 Ловк.)",
-                hotkey = "V",
-                hasItem = true,
-                targeting = SlotTargetingMode.Passive,
-                bonusStrength = 8f,
-                bonusAgility = 6f,
-                icon = Resources.Load<Sprite>("PudgeWars/Icons/sange")
-            };
+            // Starter items demonstrating attribute bonuses & +1 item damage per Strength; slots 5..6 left open for shop
+            items[0] = LootAndShopCatalog.CreateItemById("ogre_axe", GameplayKeybinds.ItemLabel(0));
+            items[1] = LootAndShopCatalog.CreateItemById("overwhelming_blink", GameplayKeybinds.ItemLabel(1));
+            items[2] = LootAndShopCatalog.CreateItemById("arcane_boots", GameplayKeybinds.ItemLabel(2));
+            items[3] = LootAndShopCatalog.CreateItemById("sange", GameplayKeybinds.ItemLabel(3));
 
             RecomputeBonuses();
             if (unit) unit.InitializeVitals();
+        }
+
+        public void AddGold(int amount)
+        {
+            if (amount <= 0) return;
+            Gold += amount;
+        }
+
+        public bool TrySpendGold(int amount)
+        {
+            if (amount <= 0) return true;
+            if (Gold < amount) return false;
+            Gold -= amount;
+            return true;
+        }
+
+        public void SetGold(int amount)
+        {
+            Gold = Mathf.Max(0, amount);
+        }
+
+        public void AddJunk(string junkId, int count = 1)
+        {
+            if (string.IsNullOrEmpty(junkId) || count <= 0) return;
+            for (int i = 0; i < junkBag.Count; i++)
+            {
+                if (junkBag[i].id == junkId)
+                {
+                    junkBag[i].count += count;
+                    return;
+                }
+            }
+            junkBag.Add(new JunkStack { id = junkId, count = count });
+        }
+
+        public int TotalJunkCount()
+        {
+            int total = 0;
+            for (int i = 0; i < junkBag.Count; i++)
+            {
+                if (junkBag[i] != null && junkBag[i].count > 0) total += junkBag[i].count;
+            }
+            return total;
+        }
+
+        public int SellMatchingJunk(ShopMerchantState merchant, out int soldCount)
+        {
+            soldCount = 0;
+            if (merchant == null || !merchant.acceptsJunk) return 0;
+            int earned = 0;
+            for (int i = junkBag.Count - 1; i >= 0; i--)
+            {
+                var stack = junkBag[i];
+                if (stack == null || stack.count <= 0)
+                {
+                    junkBag.RemoveAt(i);
+                    continue;
+                }
+                var def = LootAndShopCatalog.GetJunk(stack.id);
+                int unitPrice = merchant.GetSellPrice(def);
+                if (unitPrice <= 0) continue;
+                earned += unitPrice * stack.count;
+                soldCount += stack.count;
+                junkBag.RemoveAt(i);
+            }
+            if (earned > 0) AddGold(earned);
+            return earned;
+        }
+
+        public bool TryAddItem(ItemSlotData newItem, out int slotIndex)
+        {
+            slotIndex = -1;
+            if (newItem == null || items == null) return false;
+
+            // Stack consumables with the same id if already carried
+            if (newItem.isConsumable)
+            {
+                for (int i = 0; i < items.Length; i++)
+                {
+                    if (items[i] != null && items[i].hasItem && items[i].id == newItem.id)
+                    {
+                        items[i].charges += Mathf.Max(1, newItem.charges);
+                        slotIndex = i;
+                        return true;
+                    }
+                }
+            }
+
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (items[i] == null || !items[i].hasItem)
+                {
+                    newItem.hotkey = GameplayKeybinds.ItemLabel(i);
+                    items[i] = newItem;
+                    slotIndex = i;
+                    RecomputeBonuses();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public void SetFleshHeapKills(int kills)
+        {
+            fleshHeapKills = Mathf.Max(0, kills);
+            if (abilities != null && abilities.Length > 2 && abilities[2] != null)
+                abilities[2].stacks = fleshHeapKills;
+            RecomputeBonuses();
+        }
+
+        public void RestoreFromSave(GameSaveData save)
+        {
+            if (save == null) return;
+            SetGold(save.gold);
+            SetFleshHeapKills(save.fleshHeapKills);
+
+            for (int i = 0; i < ItemSlotCount; i++)
+                items[i] = new ItemSlotData { hotkey = GameplayKeybinds.ItemLabel(i), hasItem = false };
+
+            if (save.items != null)
+            {
+                for (int i = 0; i < save.items.Count; i++)
+                {
+                    var entry = save.items[i];
+                    if (entry == null || entry.slotIndex < 0 || entry.slotIndex >= ItemSlotCount) continue;
+                    var created = LootAndShopCatalog.CreateItemById(entry.itemId, GameplayKeybinds.ItemLabel(entry.slotIndex));
+                    if (created == null) continue;
+                    if (created.isConsumable && entry.charges > 0)
+                        created.charges = entry.charges;
+                    items[entry.slotIndex] = created;
+                }
+            }
+
+            junkBag.Clear();
+            if (save.junk != null)
+            {
+                for (int i = 0; i < save.junk.Count; i++)
+                {
+                    var s = save.junk[i];
+                    if (s != null && s.count > 0 && !string.IsNullOrEmpty(s.id))
+                        junkBag.Add(new JunkStack { id = s.id, count = s.count });
+                }
+            }
+
+            RecomputeBonuses();
         }
 
         void OnAnyUnitKilled(GameplayUnit victim, GameplayUnit killer)
@@ -223,7 +332,7 @@ namespace Zachet.Gameplay
             if (killer == unit || dist <= 18f)
             {
                 fleshHeapKills++;
-                GetComponent<HeroAnimation>()?.PlayAction(HeroAnimation.Taunt, 1.4f, 0.1f);
+                GetComponent<HeroAnimation>()?.PlayAction(HeroAnimation.Taunt, 1.15f, 0.1f, canCancelByMove: true);
                 if (abilities != null && abilities.Length > 2)
                     abilities[2].stacks = fleshHeapKills;
                 RecomputeBonuses();
@@ -239,9 +348,11 @@ namespace Zachet.Gameplay
             float agiBonus = 0f;
             float intBonus = 0f;
             float flatMana = 0f;
-            // Passive 1 (Butcher's Hide): +3 Armor, +8% Magic Resistance
+            // Passive 1 (Butcher's Hide): +3 Armor, +8% Magic Resistance (Evasion stays 0% by default)
             float armorBonus = 3f;
             float magicResBonus = 8f;
+            float evasionBonus = 0f;
+            float moveSpeedFrac = 0f;
 
             if (items != null)
             {
@@ -254,6 +365,9 @@ namespace Zachet.Gameplay
                     intBonus += it.bonusIntelligence;
                     flatMana += it.bonusFlatMana;
                     armorBonus += it.bonusArmor;
+                    if (it.bonusEvasionPercent > 0f)
+                        evasionBonus = CombatRules.CombineEvasionPercent(evasionBonus, it.bonusEvasionPercent);
+                    moveSpeedFrac += it.bonusMoveSpeedFraction;
                 }
             }
 
@@ -263,6 +377,8 @@ namespace Zachet.Gameplay
             unit.bonusFlatMana = flatMana;
             unit.bonusArmor = armorBonus;
             unit.bonusMagicResistancePercent = magicResBonus;
+            unit.bonusEvasionPercent = evasionBonus;
+            unit.bonusMoveSpeedFraction = moveSpeedFrac;
             unit.RecalculateVitalRatios();
         }
 
@@ -321,6 +437,7 @@ namespace Zachet.Gameplay
                 a.isToggledOn = !a.isToggledOn;
                 a.readyAt = Time.time + a.cooldown;
                 if (rotAuraRing) rotAuraRing.enabled = a.isToggledOn;
+                GetComponent<HeroAnimation>()?.SetRunVariant(a.isToggledOn ? 1 : 0);
                 return true;
             }
             return false;
@@ -342,8 +459,20 @@ namespace Zachet.Gameplay
 
             if (it.manaRestore > 0f)
                 unit.RestoreMana(it.manaRestore);
+            if (it.healAmount > 0f)
+                unit.Heal(it.healAmount);
 
             it.readyAt = Time.time + it.cooldown;
+
+            if (it.isConsumable)
+            {
+                it.charges = Mathf.Max(0, it.charges - 1);
+                if (it.charges <= 0)
+                {
+                    items[index] = new ItemSlotData { hotkey = GameplayKeybinds.ItemLabel(index), hasItem = false };
+                    RecomputeBonuses();
+                }
+            }
             return true;
         }
 
@@ -369,6 +498,7 @@ namespace Zachet.Gameplay
             transform.position = landing;
             if (toTarget.sqrMagnitude > 0.01f)
                 transform.rotation = Quaternion.LookRotation(toTarget.normalized);
+            GetComponent<HeroAnimation>()?.PlayAction(HeroAnimation.HookEndAlt, 0.32f, 0.06f, canCancelByMove: true);
 
             float shockDmg = EffectiveItemDamage(index);
             const float radius = 4.5f;
@@ -383,6 +513,7 @@ namespace Zachet.Gameplay
                 {
                     other.TakeDamage(new DamageInfo(shockDmg, it.damageType, unit, it.title));
                     other.ApplySlow(0.6f, 2.5f);
+                    other.ApplyStun(0.35f);
                 }
             }
 

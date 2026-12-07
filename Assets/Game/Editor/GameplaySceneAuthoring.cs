@@ -110,19 +110,28 @@ namespace Zachet.Menu.Editor
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             var root = canvasObj.GetComponent<RectTransform>();
 
-            // Top stage header + navigation buttons
+            // Top stage header + currency + navigation buttons
             hud.stageTitleLabel = MakeLabel(root, "Stage title", "Переход к боссу · Этап 1", new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(24f, -18f), new Vector2(780f, 36f), bodyFont, 22f, Gold, TextAlignmentOptions.Left);
+                new Vector2(24f, -16f), new Vector2(720f, 34f), bodyFont, 22f, Gold, TextAlignmentOptions.Left);
+            hud.goldAndJunkLabel = MakeLabel(root, "Gold and Junk", "Золото: 120   Трофеи: 0", new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(24f, -50f), new Vector2(560f, 26f), bodyFont, 17f, new Color(0.98f, 0.86f, 0.44f, 1f), TextAlignmentOptions.Left);
+
+            hud.shopButton = MakeMenuButton(root, "Shop button", "Лавка [G]", new Vector2(1f, 1f), new Vector2(1f, 1f),
+                new Vector2(-660f, -16f), new Vector2(136f, 44f), bodyFont, btnNormal, btnHover, btnPressed, session.OnShopToggleClicked);
+            hud.saveButton = MakeMenuButton(root, "Save button", "Сохранить [F5]", new Vector2(1f, 1f), new Vector2(1f, 1f),
+                new Vector2(-494f, -16f), new Vector2(156f, 44f), bodyFont, btnNormal, btnHover, btnPressed, session.OnSaveGameClicked);
+            hud.newRunButton = MakeMenuButton(root, "New run button", "Новый забег", new Vector2(1f, 1f), new Vector2(1f, 1f),
+                new Vector2(-344f, -16f), new Vector2(140f, 44f), bodyFont, btnNormal, btnHover, btnPressed, session.OnNewRunClicked);
             hud.nextTransitionButton = MakeMenuButton(root, "Next transition", "След. переход", new Vector2(1f, 1f), new Vector2(1f, 1f),
-                new Vector2(-190f, -16f), new Vector2(190f, 44f), bodyFont, btnNormal, btnHover, btnPressed, session.AdvanceToNextTransition);
+                new Vector2(-176f, -16f), new Vector2(158f, 44f), bodyFont, btnNormal, btnHover, btnPressed, session.AdvanceToNextTransition);
             hud.returnToMenuButton = MakeMenuButton(root, "Return menu", "В меню [Esc]", new Vector2(1f, 1f), new Vector2(1f, 1f),
-                new Vector2(-20f, -16f), new Vector2(156f, 44f), bodyFont, btnNormal, btnHover, btnPressed, session.ReturnToMainMenu);
+                new Vector2(-20f, -16f), new Vector2(146f, 44f), bodyFont, btnNormal, btnHover, btnPressed, session.ReturnToMainMenu);
 
             // Status & combat log lines above bottom HUD
             hud.combatLogLabel = MakeLabel(root, "Combat log", "", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
                 new Vector2(0f, 188f), new Vector2(1100f, 28f), bodyFont, 19f, Color.white, TextAlignmentOptions.Center);
-            hud.statusHintLabel = MakeLabel(root, "Status hint", "WASD / ПКМ — движение · [F] — атака · [Q] — Хук", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-                new Vector2(0f, 158f), new Vector2(1260f, 26f), bodyFont, 16f, Muted, TextAlignmentOptions.Center);
+            hud.statusHintLabel = MakeLabel(root, "Status hint", "WASD / ПКМ — движение · [F] — атака · [Q] Хук · [E] Зловоние · [1-6] предметы · [G] Лавка", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(0f, 158f), new Vector2(1320f, 26f), bodyFont, 16f, Muted, TextAlignmentOptions.Center);
 
             // Selected Hero Panel (bottom side closer to center)
             var unitPanel = MakePanel(root, "Selected Hero Panel", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
@@ -159,7 +168,7 @@ namespace Zachet.Menu.Editor
             hud.abilitySlots = new ActionSlotView[4];
             UnityAction[] abCallbacks = { session.OnAbility0Clicked, session.OnAbility1Clicked, session.OnAbility2Clicked, session.OnAbility3Clicked };
             string[] abIcons = { "hook.png", "rot_ability.png", "flesh_heap.png", "butcher_hide.png" };
-            string[] abKeys = { "Q", "W", "ПАС", "ПАС" };
+            string[] abKeys = { "Q", "E", "ПАС", "ПАС" };
             float[] abX = { 106f, 186f, 270f, 350f };
             for (int i = 0; i < 4; i++)
             {
@@ -169,7 +178,7 @@ namespace Zachet.Menu.Editor
 
             hud.itemSlots = new ActionSlotView[6];
             UnityAction[] itCallbacks = { session.OnItem0Clicked, session.OnItem1Clicked, session.OnItem2Clicked, session.OnItem3Clicked, session.OnItem4Clicked, session.OnItem5Clicked };
-            string[] itKeys = { "Z", "X", "C", "V", "B", "N" };
+            string[] itKeys = { "1", "2", "3", "4", "5", "6" };
             string[] itIcons = { "ogre_axe.png", "overwhelming_blink.png", "arcane_boots.png", "sange.png", "", "" };
             for (int i = 0; i < 6; i++)
             {
@@ -177,6 +186,8 @@ namespace Zachet.Menu.Editor
                 hud.itemSlots[i] = BuildActionSlot(actionPanel, "Item " + i, 444f + i * 76f, -34f, 70f, itKeys[i],
                     sp, ctrlNormal, bodyFont, itCallbacks[i]);
             }
+
+            BuildShopPanel(root, hud, session, bodyFont, panelSprite, ctrlNormal, btnNormal, btnHover, btnPressed);
 
             EditorSceneManager.SaveScene(scene, GameplayScenePath);
             if (!Application.isBatchMode) EditorSceneManager.CloseScene(scene, true);
@@ -331,6 +342,63 @@ namespace Zachet.Menu.Editor
                 new Vector2(-6f, 4f), new Vector2(size - 10f, 20f), font, 13.5f, new Color(0.52f, 0.78f, 1f, 1f), TextAlignmentOptions.Right);
 
             return slot;
+        }
+
+        static void BuildShopPanel(RectTransform root, GameplayHudView hud, GameplaySessionController session, TMP_FontAsset font,
+            Sprite panelSprite, Sprite ctrlNormal, Sprite btnNormal, Sprite btnHover, Sprite btnPressed)
+        {
+            var shopRt = MakePanel(root, "Shop Panel", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(0f, 40f), new Vector2(960f, 560f), panelSprite);
+            hud.shopPanel = shopRt.gameObject;
+
+            hud.shopTitleLabel = MakeLabel(shopRt, "Shop Title", "Лавка между локациями", new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(28f, -20f), new Vector2(680f, 34f), font, 23f, Gold, TextAlignmentOptions.Left);
+            hud.shopGoldLabel = MakeLabel(shopRt, "Shop Gold", "Золото: 120", new Vector2(1f, 1f), new Vector2(1f, 1f),
+                new Vector2(-28f, -20f), new Vector2(220f, 34f), font, 21f, new Color(0.98f, 0.86f, 0.44f, 1f), TextAlignmentOptions.Right);
+
+            hud.shopJunkPolicyLabel = MakeLabel(shopRt, "Shop Junk Policy", "Политика скупки трофеев", new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(28f, -60f), new Vector2(900f, 26f), font, 16f, Muted, TextAlignmentOptions.Left);
+            hud.shopJunkBagLabel = MakeLabel(shopRt, "Shop Junk Bag", "Трофеи в сумке: пусто", new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(28f, -88f), new Vector2(900f, 26f), font, 15.5f, Color.white, TextAlignmentOptions.Left);
+
+            UnityAction[] buyCallbacks = { session.OnShopBuy0Clicked, session.OnShopBuy1Clicked, session.OnShopBuy2Clicked, session.OnShopBuy3Clicked };
+            hud.shopOffers = new ShopOfferSlotView[4];
+            for (int i = 0; i < 4; i++)
+            {
+                int col = i % 2;
+                int row = i / 2;
+                float cardX = 28f + col * 458f;
+                float cardY = -126f - row * 166f;
+
+                var cardRt = MakePanel(shopRt, "Offer " + i, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                    new Vector2(cardX, cardY), new Vector2(442f, 150f), ctrlNormal);
+                var offer = new ShopOfferSlotView { root = cardRt.gameObject };
+
+                offer.icon = MakeImage(cardRt, "Icon", new Vector2(0f, 1f), new Vector2(0f, 1f),
+                    new Vector2(16f, -16f), new Vector2(68f, 68f), null, Color.white, false);
+                offer.titleLabel = MakeLabel(cardRt, "Title", "Предмет", new Vector2(0f, 1f), new Vector2(0f, 1f),
+                    new Vector2(98f, -14f), new Vector2(326f, 28f), font, 18f, Gold, TextAlignmentOptions.Left);
+                offer.descriptionLabel = MakeLabel(cardRt, "Description", "Описание", new Vector2(0f, 1f), new Vector2(0f, 1f),
+                    new Vector2(98f, -44f), new Vector2(326f, 48f), font, 14f, Muted, TextAlignmentOptions.TopLeft);
+                offer.descriptionLabel.textWrappingMode = TextWrappingModes.Normal;
+                offer.priceLabel = MakeLabel(cardRt, "Price", "100 золота", new Vector2(0f, 0f), new Vector2(0f, 0f),
+                    new Vector2(16f, 18f), new Vector2(210f, 28f), font, 17f, new Color(0.98f, 0.86f, 0.44f, 1f), TextAlignmentOptions.Left);
+                offer.buyButton = MakeMenuButton(cardRt, "Buy", "Купить", new Vector2(1f, 0f), new Vector2(1f, 0f),
+                    new Vector2(-14f, 14f), new Vector2(150f, 40f), font, btnNormal, btnHover, btnPressed, buyCallbacks[i]);
+
+                hud.shopOffers[i] = offer;
+            }
+
+            hud.sellJunkButton = MakeMenuButton(shopRt, "Sell Junk", "Продать трофеи", new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(28f, 22f), new Vector2(280f, 46f), font, btnNormal, btnHover, btnPressed, session.OnSellJunkClicked);
+            hud.sellJunkButtonLabel = hud.sellJunkButton.GetComponentInChildren<TMP_Text>();
+
+            hud.shopNextStageButton = MakeMenuButton(shopRt, "Next Stage", "Следующий этап", new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(-216f, 22f), new Vector2(220f, 46f), font, btnNormal, btnHover, btnPressed, session.OnShopNextStageClicked);
+            hud.shopCloseButton = MakeMenuButton(shopRt, "Close Shop", "Закрыть [Esc]", new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(-28f, 22f), new Vector2(174f, 46f), font, btnNormal, btnHover, btnPressed, session.OnShopCloseClicked);
+
+            hud.shopPanel.SetActive(false);
         }
     }
 }

@@ -12,6 +12,7 @@ namespace Zachet.Gameplay
 
         public static event Action<GameplayUnit, GameplayUnit> AnyUnitKilled;
         public static event Action<GameplayUnit, DamageInfo, float> AnyDamageDealt;
+        public static event Action<GameplayUnit, DamageInfo> AnyAttackEvaded;
 
         [Header("Identity")]
         public string unitName = "Мясник";
@@ -19,6 +20,12 @@ namespace Zachet.Gameplay
         public Sprite portrait;
         public float collisionRadius = 0.65f;
         public HeroPrimaryAttribute primaryAttribute = HeroPrimaryAttribute.Strength;
+        public bool isCreep;
+
+        [Header("Loot Rewards")]
+        public int goldRewardMin = 15;
+        public int goldRewardMax = 30;
+        [Range(0f, 1f)] public float junkDropChance = 0.55f;
 
         [Header("Base Attributes")]
         public float baseStrength = 25f;
@@ -32,6 +39,7 @@ namespace Zachet.Gameplay
         public float baseManaRegen = 0.5f;
         public float baseArmor = 1.0f;
         public float baseMagicResistancePercent = 0f;
+        [Range(0f, 75f)] public float baseEvasionPercent = 0f;
         public float baseAttackDamage = 32f;
         public float baseAttackSpeed = 100f;
         public float baseAttackTime = 1.6f;
@@ -47,8 +55,10 @@ namespace Zachet.Gameplay
         [NonSerialized] public float bonusFlatManaRegen;
         [NonSerialized] public float bonusArmor;
         [NonSerialized] public float bonusMagicResistancePercent;
+        [NonSerialized] public float bonusEvasionPercent;
         [NonSerialized] public float bonusAttackDamage;
         [NonSerialized] public float bonusAttackSpeed;
+        [NonSerialized] public float bonusMoveSpeedFraction;
         [NonSerialized] public float moveSpeedMultiplier = 1f;
 
         public float TotalStrength => Mathf.Max(0f, baseStrength + bonusStrength);
@@ -75,7 +85,9 @@ namespace Zachet.Gameplay
             -100f, 95f);
 
         // +0.2 Armor and +1 Attack Speed per Agility
-        public float Armor => baseArmor + bonusArmor + TotalAgility * CombatRules.ArmorPerAgility;
+        public float Armor => baseArmor + bonusArmor + TotalAgility * CombatRules.ArmorPerAgility + (Time.time < tempArmorUntil ? tempArmorDelta : 0f);
+        public float PhysicalDamageReductionPercent => CombatRules.ComputeArmorReductionPercent(Armor);
+        public float EvasionPercent => CombatRules.CombineEvasionPercent(baseEvasionPercent, bonusEvasionPercent);
         public float AttackSpeed => Mathf.Max(10f, baseAttackSpeed + bonusAttackSpeed + TotalAgility * CombatRules.AttackSpeedPerAgility);
         public float AttacksPerSecond => AttackSpeed / (100f * Mathf.Max(0.25f, baseAttackTime));
         public float AttackInterval => 1f / Mathf.Max(0.1f, AttacksPerSecond);
@@ -93,14 +105,19 @@ namespace Zachet.Gameplay
         public bool IsAlive { get; private set; } = true;
         public MeatHookAbility HookedBy { get; private set; }
         public bool IsHooked => HookedBy != null;
-        public bool IsControllable => IsAlive && !IsHooked;
+        public bool IsStunned => Time.time < stunUntil;
+        public bool IsControllable => IsAlive && !IsHooked && !IsStunned;
 
         float lastMaxHealth;
         float lastMaxMana;
         float nextAttackTime;
         float hitFlashTimer;
+        float nextHitAnimTime;
         float slowUntil;
         float slowFactor = 1f;
+        float stunUntil;
+        float tempArmorUntil;
+        float tempArmorDelta;
         Renderer[] renderers;
         MaterialPropertyBlock flashBlock;
 
@@ -141,6 +158,7 @@ namespace Zachet.Gameplay
             baseManaRegen = def.baseManaRegen;
             baseArmor = def.baseArmor;
             baseMagicResistancePercent = def.baseMagicResistancePercent;
+            baseEvasionPercent = def.baseEvasionPercent;
             baseAttackDamage = def.baseAttackDamage;
             baseAttackSpeed = def.baseAttackSpeed;
             baseAttackTime = def.baseAttackTime;
@@ -152,10 +170,27 @@ namespace Zachet.Gameplay
         public void InitializeVitals()
         {
             IsAlive = true;
+            HookedBy = null;
+            stunUntil = 0f;
+            tempArmorUntil = 0f;
+            tempArmorDelta = 0f;
             lastMaxHealth = MaxHealth;
             lastMaxMana = MaxMana;
             CurrentHealth = lastMaxHealth;
             CurrentMana = lastMaxMana;
+            anim?.ResetDeath();
+        }
+
+        public void RestoreVitals(float hp, float mp)
+        {
+            IsAlive = true;
+            HookedBy = null;
+            stunUntil = 0f;
+            lastMaxHealth = MaxHealth;
+            lastMaxMana = MaxMana;
+            CurrentHealth = Mathf.Clamp(hp, 1f, lastMaxHealth);
+            CurrentMana = MaxMana > 0f ? Mathf.Clamp(mp, 0f, lastMaxMana) : 0f;
+            anim?.ResetDeath();
         }
 
         public void RecalculateVitalRatios()
@@ -204,6 +239,20 @@ namespace Zachet.Gameplay
             slowUntil = Mathf.Max(slowUntil, Time.time + duration);
         }
 
+        public void ApplyStun(float duration)
+        {
+            if (!IsAlive || duration <= 0f) return;
+            stunUntil = Mathf.Max(stunUntil, Time.time + duration);
+            anim?.PlayAction(HeroAnimation.Stun, duration, 0.06f, canCancelByMove: false);
+        }
+
+        public void ApplyArmorModifier(float delta, float duration)
+        {
+            if (!IsAlive || duration <= 0f) return;
+            tempArmorDelta = delta;
+            tempArmorUntil = Mathf.Max(tempArmorUntil, Time.time + duration);
+        }
+
         public bool SpendMana(float cost)
         {
             if (cost <= 0f) return true;
@@ -228,12 +277,23 @@ namespace Zachet.Gameplay
         {
             if (!IsAlive || info.rawAmount <= 0f) return 0f;
 
+            if (info.canBeEvaded && EvasionPercent > 0.001f && CombatRules.RollEvaded(EvasionPercent, UnityEngine.Random.value))
+            {
+                AnyAttackEvaded?.Invoke(this, info);
+                return 0f;
+            }
+
             float finalDamage = CombatRules.ComputeFinalDamage(info, Armor, MagicResistancePercent);
             if (finalDamage <= 0f) return 0f;
 
             CurrentHealth = Mathf.Max(0f, CurrentHealth - finalDamage);
             hitFlashTimer = 0.14f;
             ApplyHitFlash(1f);
+            if (CurrentHealth > 0f && finalDamage >= MaxHealth * 0.04f && Time.time >= nextHitAnimTime)
+            {
+                nextHitAnimTime = Time.time + 0.45f;
+                anim?.PlayHitReaction();
+            }
             AnyDamageDealt?.Invoke(this, info, finalDamage);
 
             if (CurrentHealth <= 0f)
@@ -255,7 +315,7 @@ namespace Zachet.Gameplay
 
             nextAttackTime = Time.time + AttackInterval;
             anim?.PlayAction(HeroAnimation.AttackSwing, Mathf.Min(0.45f, AttackInterval * 0.7f), 0.06f);
-            var dmg = new DamageInfo(BasicAttackDamage, DamageType.Physical, this, "Атака");
+            var dmg = new DamageInfo(BasicAttackDamage, DamageType.Physical, this, "Атака", canBeEvaded: true);
             target.TakeDamage(dmg);
             return true;
         }
@@ -279,7 +339,7 @@ namespace Zachet.Gameplay
         {
             HookedBy = null;
             if (IsAlive)
-                anim?.Play(HeroAnimation.Idle, 0.1f);
+                ApplyStun(0.45f);
         }
 
         void Die(GameplayUnit killer)
@@ -289,7 +349,7 @@ namespace Zachet.Gameplay
             CurrentHealth = 0f;
             HookedBy = null;
             ApplyHitFlash(0f);
-            anim?.PlayAction(HeroAnimation.Death, 10f, 0.08f);
+            anim?.PlayDeath(defeatPose: team == UnitTeam.Player);
             AnyUnitKilled?.Invoke(this, killer);
 
             if (team != UnitTeam.Player)
