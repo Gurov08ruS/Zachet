@@ -15,9 +15,53 @@ namespace Zachet.Menu.Editor
         public const string ScenePath = "Assets/Scenes/MainMenu.unity";
         public const string CatalogPath = "Assets/Game/Data/MenuCatalog.asset";
 
+        [UnityEditor.Callbacks.DidReloadScripts]
+        public static void SyncProjectSettingsInMemory()
+        {
+            if (PlayerSettings.forceSingleInstance != true)
+                PlayerSettings.forceSingleInstance = true;
+            if (PlayerSettings.defaultIsNativeResolution != true)
+                PlayerSettings.defaultIsNativeResolution = true;
+            if (PlayerSettings.fullScreenMode != FullScreenMode.FullScreenWindow)
+                PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow;
+
+            var graphicsAsset = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset").FirstOrDefault();
+            if (graphicsAsset != null)
+            {
+                var so = new SerializedObject(graphicsAsset);
+                var fogStripping = so.FindProperty("m_FogStripping");
+                if (fogStripping != null && fogStripping.intValue != 1)
+                {
+                    fogStripping.intValue = 1;
+                    var keepLinear = so.FindProperty("m_FogKeepLinear");
+                    var keepExp = so.FindProperty("m_FogKeepExp");
+                    var keepExp2 = so.FindProperty("m_FogKeepExp2");
+                    if (keepLinear != null) keepLinear.boolValue = true;
+                    if (keepExp != null) keepExp.boolValue = true;
+                    if (keepExp2 != null) keepExp2.boolValue = true;
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(graphicsAsset);
+                }
+            }
+
+            if (!Application.isPlaying)
+            {
+                var activeScene = SceneManager.GetActiveScene();
+                if (activeScene.path == ScenePath && !RenderSettings.fog)
+                {
+                    RenderSettings.fog = true;
+                    RenderSettings.fogMode = FogMode.ExponentialSquared;
+                    RenderSettings.fogDensity = 0.011f;
+                    RenderSettings.fogColor = new Color(0.26f, 0.38f, 0.42f, 1f);
+                    EditorSceneManager.MarkSceneDirty(activeScene);
+                }
+            }
+        }
+
         [MenuItem("Zachet/Rebuild menu assets")]
         public static void Setup()
         {
+            SyncProjectSettingsInMemory();
             Directory.CreateDirectory("Assets/Game/Data/Heroes");
             Directory.CreateDirectory("Assets/Game/Data/Biomes");
             AssetDatabase.Refresh();

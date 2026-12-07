@@ -26,6 +26,6 @@ MonoBehaviour:
   fallbackFont: {fileID: 12800000, guid: 80a84807022c48dceb2f404ebec04b0e, type: 3}
   landscapeShader: {fileID: 4800000, guid: 221edcca24dcc141ca64825e1997ce3f, type: 3}
   skyboxShader: {fileID: 4800000, guid: a1b2c3d4e5f64789901234567890abcd, type: 3}
-  gameplayScene: 
+  gameplayScene: Gameplay
   hoverSound: {fileID: 0}
   clickSound: {fileID: 0}

@@ -1,6 +1,8 @@
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using System.IO;
+using System;
 
 namespace Zachet.Menu
 {
@@ -14,7 +16,8 @@ namespace Zachet.Menu
         public int quality;
         public int width;
         public int height;
-        public bool fullscreen;
+        public bool fullscreen = true;
+        public bool customDisplay;
         public float renderScale = 1f;
         public int shadows = 2, shadowDistance = 2, textures = 2, filtering = 2, antialiasing = 1, lod = 2;
         public bool vsync = true;
@@ -22,8 +25,28 @@ namespace Zachet.Menu
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void ApplySavedAtStartup() => Load().ApplyDisplay();
 
+        public static Vector2Int GetNativeResolution()
+        {
+            int w = Display.main != null ? Display.main.systemWidth : 0;
+            int h = Display.main != null ? Display.main.systemHeight : 0;
+            if (w <= 0 || h <= 0)
+            {
+                var current = Screen.currentResolution;
+                w = current.width;
+                h = current.height;
+            }
+            if (w <= 0 || h <= 0)
+            {
+                w = Screen.width;
+                h = Screen.height;
+            }
+            return new Vector2Int(Mathf.Max(640, w), Mathf.Max(480, h));
+        }
+
         public static MenuSettings Load()
         {
+            bool hasCustomDisplay = PlayerPrefs.GetInt(Prefix + "DisplayConfigured", 0) != 0;
+            var native = GetNativeResolution();
             var value = new MenuSettings
             {
                 master = Mathf.Clamp01(PlayerPrefs.GetFloat(Prefix + "Master", .8f)),
@@ -31,13 +54,17 @@ namespace Zachet.Menu
                 ambience = Mathf.Clamp01(PlayerPrefs.GetFloat(Prefix + "Ambience", .45f)),
                 quality = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "Quality", QualitySettings.GetQualityLevel()), 0,
                     Mathf.Max(0, QualitySettings.names.Length - 1)),
-                width = PlayerPrefs.GetInt(Prefix + "Width", Screen.width),
-                height = PlayerPrefs.GetInt(Prefix + "Height", Screen.height),
-                fullscreen = PlayerPrefs.GetInt(Prefix + "Fullscreen", Screen.fullScreen ? 1 : 0) != 0,
+                width = hasCustomDisplay ? Mathf.Max(640, PlayerPrefs.GetInt(Prefix + "Width", native.x)) : native.x,
+                height = hasCustomDisplay ? Mathf.Max(480, PlayerPrefs.GetInt(Prefix + "Height", native.y)) : native.y,
+                fullscreen = !hasCustomDisplay || PlayerPrefs.GetInt(Prefix + "Fullscreen", 1) != 0,
+                customDisplay = hasCustomDisplay,
                 renderScale = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "RenderScale", 1f), .75f, 1f),
-                shadows = ReadLevel("Shadows", 2, 3), shadowDistance = ReadLevel("ShadowDistance", 2, 3),
-                textures = ReadLevel("Textures", 2, 2), filtering = ReadLevel("Filtering", 2, 2),
-                antialiasing = ReadLevel("Antialiasing", 1, 3), lod = ReadLevel("LOD", 2, 2),
+                shadows = ReadLevel("Shadows", 2, 3),
+                shadowDistance = ReadLevel("ShadowDistance", 2, 3),
+                textures = ReadLevel("Textures", 2, 2),
+                filtering = ReadLevel("Filtering", 2, 2),
+                antialiasing = ReadLevel("Antialiasing", 1, 3),
+                lod = ReadLevel("LOD", 2, 2),
                 vsync = PlayerPrefs.GetInt(Prefix + "VSync", 1) != 0
             };
             return value;
@@ -51,9 +78,19 @@ namespace Zachet.Menu
             PlayerPrefs.SetFloat(Prefix + "Effects", effects);
             PlayerPrefs.SetFloat(Prefix + "Ambience", ambience);
             PlayerPrefs.SetInt(Prefix + "Quality", quality);
-            PlayerPrefs.SetInt(Prefix + "Width", width);
-            PlayerPrefs.SetInt(Prefix + "Height", height);
-            PlayerPrefs.SetInt(Prefix + "Fullscreen", fullscreen ? 1 : 0);
+            PlayerPrefs.SetInt(Prefix + "DisplayConfigured", customDisplay ? 1 : 0);
+            if (customDisplay)
+            {
+                PlayerPrefs.SetInt(Prefix + "Width", width);
+                PlayerPrefs.SetInt(Prefix + "Height", height);
+                PlayerPrefs.SetInt(Prefix + "Fullscreen", fullscreen ? 1 : 0);
+            }
+            else
+            {
+                PlayerPrefs.DeleteKey(Prefix + "Width");
+                PlayerPrefs.DeleteKey(Prefix + "Height");
+                PlayerPrefs.DeleteKey(Prefix + "Fullscreen");
+            }
             PlayerPrefs.SetFloat(Prefix + "RenderScale", Mathf.Clamp(renderScale, .75f, 1f));
             PlayerPrefs.SetInt(Prefix + "Shadows", shadows);
             PlayerPrefs.SetInt(Prefix + "ShadowDistance", shadowDistance);

@@ -120,6 +120,8 @@ namespace Zachet.Menu
             Click("Применить");
             Check(Mathf.Approximately(MenuSettings.Load().master, .42f), "Applied audio settings persist");
 
+
+
             Click("Настройки");
             ToggleDisplayMode();
             Click("Применить");

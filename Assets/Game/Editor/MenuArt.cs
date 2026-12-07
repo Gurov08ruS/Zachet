@@ -2,89 +2,224 @@ using UnityEngine;
 
 namespace Zachet.Menu
 {
-    // Original procedural UI art: no Warcraft textures or audio are used.
+    // Original procedural UI art: high-DPI (200 PPU) analytically anti-aliased sprites for crisp 2K/4K rendering.
     public static class MenuArt
     {
+        public const float PixelsPerUnit = 200f;
+        const int Scale = 2;
+
+        static float SmoothStep01(float edge0, float edge1, float x)
+        {
+            float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
+        static float RoundedRectSdf(float px, float py, float width, float height, float radius)
+        {
+            float qx = Mathf.Abs(px - width * 0.5f) - (width * 0.5f - radius);
+            float qy = Mathf.Abs(py - height * 0.5f) - (height * 0.5f - radius);
+            float outside = Mathf.Sqrt(Mathf.Max(qx, 0f) * Mathf.Max(qx, 0f) + Mathf.Max(qy, 0f) * Mathf.Max(qy, 0f));
+            float inside = Mathf.Min(Mathf.Max(qx, qy), 0f);
+            return radius - (outside + inside);
+        }
+
         public static Sprite Frame(bool button, int state = 0)
         {
-            int width = button ? 384 : 256, height = button ? 96 : 256;
-            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
-            texture.name = button ? "Crimson button " + state : "Dark leather panel";
-            for (int y = 0; y < height; y++)
-            for (int x = 0; x < width; x++)
-            {
-                float radius = button ? 12 : 18;
-                float dx = Mathf.Max(Mathf.Abs(x + .5f - width * .5f) - (width * .5f - radius), 0);
-                float dy = Mathf.Max(Mathf.Abs(y + .5f - height * .5f) - (height * .5f - radius), 0);
-                float distance = radius - Mathf.Sqrt(dx * dx + dy * dy);
-                float edge = Mathf.Min(distance, Mathf.Min(Mathf.Min(x + .5f, width - x - .5f), Mathf.Min(y + .5f, height - y - .5f)));
-                float grain = (Mathf.PerlinNoise(x * .12f, y * .12f) - .5f) * .025f;
-                float vertical = (float)y / height;
-                Color c;
-                if (button)
-                {
-                    float glow = state == 1 ? 1.3f : state == 2 ? .72f : state == 3 ? .45f : 1f;
-                    c = new Color(.27f + vertical * .15f + grain, .045f + vertical * .025f, .025f + vertical * .02f) * glow;
-                    if (edge < 1.5f) c = new Color(.10f,.055f,.025f);
-                    else if (edge < 4f) c = Color.Lerp(new Color(.35f,.20f,.075f), new Color(.79f,.58f,.26f), vertical);
-                    else if (edge < 5f) c = new Color(.18f,.08f,.035f);
-                    if (state == 3) c = Color.Lerp(c, new Color(.10f,.09f,.08f), .65f);
-                }
-                else
-                {
-                    c = new Color(.095f + grain, .067f + grain, .052f + grain);
-                    if (edge < 2f) c = new Color(.20f,.14f,.09f);
-                }
-                c.a = Mathf.Clamp01(distance + .5f) * (button ? 1f : .96f);
-                texture.SetPixel(x, y, c);
-            }
-            texture.Apply();
-            return Sprite.Create(texture, new Rect(0,0,width,height), new Vector2(.5f,.5f),100,0,
-                SpriteMeshType.FullRect, button ? new Vector4(16,16,16,16) : new Vector4(22,22,22,22));
+            return BuildFrame(
+                widthUnits: button ? 512 : 512,
+                heightUnits: button ? 100 : 512,
+                radiusUnits: button ? 12f : 18f,
+                borderUnits: button ? 16 : 22,
+                button: button,
+                compact: false,
+                state: state);
         }
 
         public static Sprite SmallButton(int state)
         {
-            return Frame(true, state);
+            return BuildFrame(
+                widthUnits: 64,
+                heightUnits: 64,
+                radiusUnits: 6f,
+                borderUnits: 8,
+                button: true,
+                compact: true,
+                state: state);
+        }
+
+        static Sprite BuildFrame(int widthUnits, int heightUnits, float radiusUnits, int borderUnits, bool button, bool compact, int state)
+        {
+            int width = widthUnits * Scale;
+            int height = heightUnits * Scale;
+            float radiusPx = radiusUnits * Scale;
+            int borderPx = borderUnits * Scale;
+
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = button ? (compact ? "Compact button " : "Crimson button ") + state : "Dark leather panel",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp
+            };
+
+            var pixels = new Color32[width * height];
+            float bevelScale = compact ? 0.8f : 1f;
+            float rimEndPx = 1.5f * bevelScale * Scale;
+            float goldEndPx = 4.0f * bevelScale * Scale;
+            float grooveEndPx = 5.0f * bevelScale * Scale;
+            float panelRimEndPx = 2.0f * Scale;
+
+            float glow = state == 1 ? 1.3f : state == 2 ? 0.72f : state == 3 ? 0.45f : 1f;
+            Color rimColor = new Color(0.10f, 0.055f, 0.025f, 1f);
+            Color grooveColor = new Color(0.18f, 0.08f, 0.035f, 1f);
+            Color goldLow = new Color(0.35f, 0.20f, 0.075f, 1f);
+            Color goldHigh = new Color(0.79f, 0.58f, 0.26f, 1f);
+            Color disabledTint = new Color(0.10f, 0.09f, 0.08f, 1f);
+            Color panelRimColor = new Color(0.20f, 0.14f, 0.09f, 1f);
+
+            for (int y = 0; y < height; y++)
+            {
+                float py = y + 0.5f;
+                float vertical = py / height;
+                float uy = py / Scale;
+                Color goldColor = Color.Lerp(goldLow, goldHigh, vertical);
+
+                for (int x = 0; x < width; x++)
+                {
+                    float px = x + 0.5f;
+                    float ux = px / Scale;
+                    float sdfPx = RoundedRectSdf(px, py, width, height, radiusPx);
+
+                    // Fade grain out across the bevel so metallic edges remain razor-sharp when 9-sliced.
+                    float interiorMask = SmoothStep01(grooveEndPx, grooveEndPx + 2.5f * Scale, sdfPx);
+                    float grain = (Mathf.PerlinNoise(ux * 0.12f, uy * 0.12f) - 0.5f) * 0.025f * interiorMask;
+
+                    Color c;
+                    if (button)
+                    {
+                        Color bodyColor = new Color(
+                            (0.27f + vertical * 0.15f + grain) * glow,
+                            (0.045f + vertical * 0.025f) * glow,
+                            (0.025f + vertical * 0.02f) * glow,
+                            1f);
+
+                        float tGold = SmoothStep01(rimEndPx - 0.5f, rimEndPx + 0.5f, sdfPx);
+                        float tGroove = SmoothStep01(goldEndPx - 0.5f, goldEndPx + 0.5f, sdfPx);
+                        float tBody = SmoothStep01(grooveEndPx - 0.5f, grooveEndPx + 0.5f, sdfPx);
+
+                        c = Color.Lerp(rimColor, goldColor, tGold);
+                        c = Color.Lerp(c, grooveColor, tGroove);
+                        c = Color.Lerp(c, bodyColor, tBody);
+
+                        if (state == 3)
+                            c = Color.Lerp(c, disabledTint, 0.65f);
+                    }
+                    else
+                    {
+                        float panelGrainMask = SmoothStep01(panelRimEndPx, panelRimEndPx + 2f * Scale, sdfPx);
+                        float panelGrain = (Mathf.PerlinNoise(ux * 0.12f, uy * 0.12f) - 0.5f) * 0.025f * panelGrainMask;
+                        Color panelBody = new Color(0.095f + panelGrain, 0.067f + panelGrain, 0.052f + panelGrain, 1f);
+                        float tBody = SmoothStep01(panelRimEndPx - 0.5f, panelRimEndPx + 0.5f, sdfPx);
+                        c = Color.Lerp(panelRimColor, panelBody, tBody);
+                    }
+
+                    c.a = SmoothStep01(-0.5f, 0.5f, sdfPx) * (button ? 1f : 0.96f);
+                    pixels[y * width + x] = c;
+                }
+            }
+
+            texture.SetPixels32(pixels);
+            texture.Apply(false, false);
+            return Sprite.Create(
+                texture,
+                new Rect(0, 0, width, height),
+                new Vector2(0.5f, 0.5f),
+                PixelsPerUnit,
+                0,
+                SpriteMeshType.FullRect,
+                new Vector4(borderPx, borderPx, borderPx, borderPx));
         }
 
         public static Sprite Crest(int kind)
         {
-            const int size = 128;
-            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = "Hero sigil " + kind };
-            for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
+            const int size = 256 * Scale;
+            float half = (size - 1) * 0.5f;
+            float normScale = 110f * Scale * 0.5f;
+            float aa = 1.25f / normScale;
+
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
             {
-                float px = (x - 63.5f) / 55, py = (y - 63.5f) / 55;
-                bool mark;
-                if (kind == 0) // sword and guard
-                    mark = (Mathf.Abs(px) < .085f && py > -.70f && py < .85f - Mathf.Abs(px)) ||
-                        (Mathf.Abs(px) < .43f && Mathf.Abs(py + .25f) < .065f) ||
-                        (Mathf.Abs(px) < .15f && Mathf.Abs(py + .72f) < .08f);
-                else if (kind == 1) // staff and crystal
-                    mark = (Mathf.Abs(px) < .055f && py < .26f && py > -.83f) ||
-                        (Mathf.Abs(px) * 1.3f + Mathf.Abs(py - .45f) < .38f) ||
-                        (Mathf.Abs(Mathf.Sqrt(px*px + (py-.45f)*(py-.45f)) - .49f) < .025f && py > .20f);
-                else // two daggers
-                    mark = (Mathf.Abs(px - py * .45f) < .07f && py > -.65f && py < .8f) ||
-                        (Mathf.Abs(px + py * .45f) < .07f && py > -.65f && py < .8f) ||
-                        (Mathf.Abs(py + .35f) < .06f && Mathf.Abs(px) < .5f);
-                float ring = Mathf.Sqrt(px*px + py*py);
-                bool border = Mathf.Abs(ring - 1.04f) < .018f;
-                texture.SetPixel(x, y, mark || border ? new Color(.92f,.77f,.46f,1) : Color.clear);
+                name = "Hero sigil " + kind,
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            var pixels = new Color32[size * size];
+            Color gold = new Color(0.92f, 0.77f, 0.46f, 1f);
+
+            for (int y = 0; y < size; y++)
+            {
+                float py = (y - half) / normScale;
+                for (int x = 0; x < size; x++)
+                {
+                    float px = (x - half) / normScale;
+                    float shapeCov = 0f;
+
+                    if (kind == 0) // sword and guard
+                    {
+                        float blade = Mathf.Min(0.085f - Mathf.Abs(px), Mathf.Min(py + 0.70f, 0.85f - Mathf.Abs(px) - py));
+                        float guard = Mathf.Min(0.43f - Mathf.Abs(px), 0.065f - Mathf.Abs(py + 0.25f));
+                        float pommel = Mathf.Min(0.15f - Mathf.Abs(px), 0.08f - Mathf.Abs(py + 0.72f));
+                        float d = Mathf.Max(blade, Mathf.Max(guard, pommel));
+                        shapeCov = SmoothStep01(-aa, aa, d);
+                    }
+                    else if (kind == 1) // staff and crystal
+                    {
+                        float shaft = Mathf.Min(0.055f - Mathf.Abs(px), Mathf.Min(0.26f - py, py + 0.83f));
+                        float crystal = (0.38f - (Mathf.Abs(px) * 1.3f + Mathf.Abs(py - 0.45f))) / 1.4f;
+                        float haloDist = Mathf.Sqrt(px * px + (py - 0.45f) * (py - 0.45f));
+                        float halo = Mathf.Min(0.025f - Mathf.Abs(haloDist - 0.49f), py - 0.20f);
+                        float d = Mathf.Max(shaft, Mathf.Max(crystal, halo));
+                        shapeCov = SmoothStep01(-aa, aa, d);
+                    }
+                    else // two daggers
+                    {
+                        float d1 = Mathf.Min((0.07f - Mathf.Abs(px - py * 0.45f)) / 1.097f, Mathf.Min(py + 0.65f, 0.8f - py));
+                        float d2 = Mathf.Min((0.07f - Mathf.Abs(px + py * 0.45f)) / 1.097f, Mathf.Min(py + 0.65f, 0.8f - py));
+                        float crossBar = Mathf.Min(0.06f - Mathf.Abs(py + 0.35f), 0.5f - Mathf.Abs(px));
+                        float d = Mathf.Max(d1, Mathf.Max(d2, crossBar));
+                        shapeCov = SmoothStep01(-aa, aa, d);
+                    }
+
+                    float ring = Mathf.Sqrt(px * px + py * py);
+                    float ringCov = SmoothStep01(-aa, aa, 0.018f - Mathf.Abs(ring - 1.04f));
+                    float alpha = Mathf.Max(shapeCov, ringCov);
+                    pixels[y * size + x] = new Color(gold.r, gold.g, gold.b, alpha);
+                }
             }
-            texture.Apply();
-            return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(.5f,.5f));
+
+            texture.SetPixels32(pixels);
+            texture.Apply(false, false);
+            return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), PixelsPerUnit);
         }
 
         public static Sprite Shade()
         {
-            var texture = new Texture2D(128, 2, TextureFormat.RGBA32, false) { name = "Landscape veil" };
-            for (int x = 0; x < 128; x++)
-            for (int y = 0; y < 2; y++)
-                texture.SetPixel(x, y, new Color(.015f,.023f,.025f, Mathf.Lerp(.96f, 0, Mathf.SmoothStep(0, 1, x / 127f))));
-            texture.Apply();
-            return Sprite.Create(texture, new Rect(0,0,128,2), new Vector2(.5f,.5f));
+            const int width = 256 * Scale;
+            const int height = 2 * Scale;
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = "Landscape veil",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            for (int x = 0; x < width; x++)
+            {
+                float t = SmoothStep01(0f, 1f, x / (float)(width - 1));
+                var col = new Color(0.015f, 0.023f, 0.025f, Mathf.Lerp(0.96f, 0f, t));
+                for (int y = 0; y < height; y++)
+                    texture.SetPixel(x, y, col);
+            }
+            texture.Apply(false, false);
+            return Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f), PixelsPerUnit);
         }
     }
 }

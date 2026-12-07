@@ -9,6 +9,7 @@ using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -41,6 +42,9 @@ namespace Zachet.Menu.Editor
         {
             var scene = LoadSceneForAuthoring();
             var view = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<MainMenuView>(true)).Single();
+            var cameras = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<Camera>(true)).ToArray();
+            if (cameras.Length != 1 || !view.mainCamera || !view.landscape || !view.landscape.viewCamera)
+                throw new InvalidOperationException("Scene Camera is missing or not assigned.");
             var rects = view.GetComponentsInChildren<RectTransform>(true);
             if (rects.Length < 100 || view.heroSlots.Length != 3 || !view.modal || !view.settings)
                 throw new InvalidOperationException("Scene UI hierarchy is incomplete.");
@@ -167,11 +171,18 @@ namespace Zachet.Menu.Editor
             importer.textureType = TextureImporterType.Sprite;
             importer.spriteImportMode = SpriteImportMode.Single;
             importer.spriteBorder = generated.border;
-            importer.spritePixelsPerUnit = 100;
+            importer.spritePixelsPerUnit = generated.pixelsPerUnit;
             importer.alphaIsTransparency = true;
             importer.mipmapEnabled = false;
+            importer.ignoreMipmapLimit = true;
+            importer.filterMode = FilterMode.Bilinear;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
             importer.wrapMode = TextureWrapMode.Clamp;
+            var standalone = importer.GetPlatformTextureSettings("Standalone");
+            standalone.overridden = true;
+            standalone.maxTextureSize = 2048;
+            standalone.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.SetPlatformTextureSettings(standalone);
             importer.SaveAndReimport();
             UnityEngine.Object.DestroyImmediate(generated.texture);
             UnityEngine.Object.DestroyImmediate(generated);
@@ -197,15 +208,50 @@ namespace Zachet.Menu.Editor
             return asset;
         }
 
+        [MenuItem("Zachet/Ensure scene camera")]
+        public static void EnsureSceneCamera()
+        {
+            var scene = LoadSceneForAuthoring();
+            var view = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<MainMenuView>(true)).Single();
+            var camera = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<Camera>(true)).FirstOrDefault();
+            if (!camera)
+                camera = CreateSceneCamera();
+            view.mainCamera = camera;
+            if (view.landscape) view.landscape.viewCamera = camera;
+            EditorUtility.SetDirty(view);
+            if (view.landscape) EditorUtility.SetDirty(view.landscape);
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+        }
+
+        static Camera CreateSceneCamera()
+        {
+            var cameraObject = new GameObject("Main Camera", typeof(Camera), typeof(AudioListener), typeof(UniversalAdditionalCameraData));
+            var camera = cameraObject.GetComponent<Camera>();
+            camera.tag = "MainCamera";
+            camera.fieldOfView = 52f;
+            camera.nearClipPlane = .3f;
+            camera.farClipPlane = 280f;
+            camera.clearFlags = CameraClearFlags.Skybox;
+            camera.backgroundColor = new Color(.14f, .18f, .24f, 1f);
+            cameraObject.transform.position = new Vector3(0f, 15f, -38f);
+            cameraObject.transform.LookAt(new Vector3(5f, 6.5f, 28f));
+            return camera;
+        }
+
         void Compose()
         {
             controller.catalog = catalog;
             view = controller.gameObject.AddComponent<MainMenuView>();
             controller.view = view;
             view.audioFeedback = controller.gameObject.AddComponent<MenuAudio>();
+            var camera = UnityEngine.Object.FindFirstObjectByType<Camera>();
+            if (!camera) camera = CreateSceneCamera();
+            view.mainCamera = camera;
             var scenery = new GameObject("Menu landscape", typeof(MenuLandscape));
             scenery.transform.SetParent(controller.transform, false);
             view.landscape = scenery.GetComponent<MenuLandscape>();
+            view.landscape.viewCamera = camera;
             var events = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
             events.transform.SetParent(controller.transform, false);
             var canvas = new GameObject("Menu UI", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
@@ -304,7 +350,7 @@ namespace Zachet.Menu.Editor
             view.ambienceSlider = VolumeRow(page,"Атмосфера",270,.45f,controller.SetAmbience,out view.ambienceValue);
             Label(page,"ИЗОБРАЖЕНИЕ",45,358,830,28,18,Gold);
             view.resolutionValue = CycleRow(page,"Разрешение",405,"1600 x 900",controller.PreviousResolution,controller.NextResolution);
-            view.displayModeValue = CycleRow(page,"Режим экрана",469,"Оконный",controller.ToggleDisplayMode,controller.ToggleDisplayMode);
+            view.displayModeValue = CycleRow(page,"Режим экрана",469,"Полный экран",controller.ToggleDisplayMode,controller.ToggleDisplayMode);
             view.qualityValue = CycleRow(page,"Качество",533,"Высокое",controller.PreviousQuality,controller.NextQuality);
             Label(page,"Изменения экрана потребуют подтверждения в течение 15 секунд.",45,615,830,32,17,Muted,TextAlignmentOptions.Center);
             view.settingsFocus = Button(page,"Отмена",45,683,240,55,controller.ReturnToMain);

@@ -9,6 +9,7 @@ namespace Zachet.Menu
     public sealed class MainMenuView : MonoBehaviour
     {
         [Header("Scene services")]
+        public Camera mainCamera;
         public MenuAudio audioFeedback;
         public MenuLandscape landscape;
         [Header("Pages")]

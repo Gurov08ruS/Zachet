@@ -90,9 +90,32 @@ Shader "Zachet/Menu Landscape"
                 float4 positionCS : SV_POSITION;
                 half3 normalWS : TEXCOORD0;
                 half4 color : COLOR;
-                half fog : TEXCOORD1;
-                float3 positionWS : TEXCOORD2;
+                float3 positionWS : TEXCOORD1;
             };
+
+            float Hash21(float2 p)
+            {
+                p = frac(p * float2(123.34, 456.21));
+                p += dot(p, p + 45.32);
+                return frac(p.x * p.y);
+            }
+
+            float Noise2D(float2 p)
+            {
+                float2 cell = floor(p);
+                float2 f = frac(p);
+                float2 u = f * f * (3.0 - 2.0 * f);
+                float a = Hash21(cell);
+                float b = Hash21(cell + float2(1.0, 0.0));
+                float c = Hash21(cell + float2(0.0, 1.0));
+                float d = Hash21(cell + float2(1.0, 1.0));
+                return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+            }
+
+            float2 RotateUv(float2 uv)
+            {
+                return float2(uv.x * 0.80 - uv.y * 0.60, uv.x * 0.60 + uv.y * 0.80) * 0.43 + float2(0.37, 0.71);
+            }
 
             half3 SampleTriplanar(TEXTURE2D_PARAM(tex, samp), float3 pos, half3 weights)
             {
@@ -100,6 +123,16 @@ Shader "Zachet/Menu Landscape"
                 half3 yProj = SAMPLE_TEXTURE2D(tex, samp, pos.xz).rgb * weights.y;
                 half3 zProj = SAMPLE_TEXTURE2D(tex, samp, pos.xy).rgb * weights.z;
                 return xProj + yProj + zProj;
+            }
+
+            half3 SampleTerrainTriplanar(TEXTURE2D_PARAM(tex, samp), float3 pos, half3 weights, half macroMix)
+            {
+                half3 fine = SampleTriplanar(TEXTURE2D_ARGS(tex, samp), pos, weights);
+                half3 macroX = SAMPLE_TEXTURE2D(tex, samp, RotateUv(pos.zy)).rgb * weights.x;
+                half3 macroY = SAMPLE_TEXTURE2D(tex, samp, RotateUv(pos.xz)).rgb * weights.y;
+                half3 macroZ = SAMPLE_TEXTURE2D(tex, samp, RotateUv(pos.xy)).rgb * weights.z;
+                half3 macro = macroX + macroY + macroZ;
+                return lerp(fine, macro, macroMix);
             }
 
             Varyings Vert(Attributes v)
@@ -110,29 +143,33 @@ Shader "Zachet/Menu Landscape"
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.positionWS = posWS;
                 o.color = v.color * _BaseColor;
-                float distanceToCamera = distance(posWS, _WorldSpaceCameraPos);
-                o.fog = exp(-pow(distanceToCamera * _MenuFogDensity, 2));
                 return o;
             }
 
             half4 Frag(Varyings i) : SV_Target
             {
                 half3 normalWS = normalize(i.normalWS);
-                half3 weights = abs(normalWS);
-                weights = pow(weights, 4);
-                weights /= max(weights.x + weights.y + weights.z, 0.0001h);
+                half3 weights = max(abs(normalWS) - 0.18h, 0.0001h);
+                weights = weights * weights;
+                weights /= (weights.x + weights.y + weights.z);
 
                 float3 p = i.positionWS * _TextureScale;
-                half3 albedo = SampleTriplanar(TEXTURE2D_ARGS(_SurfaceTex, sampler_SurfaceTex), p, weights);
+                half3 albedo;
 
                 if (_IsTerrain > 0.5)
                 {
-                    half3 groundCol = albedo * _GroundTint.rgb;
-                    half3 rockSample = SampleTriplanar(TEXTURE2D_ARGS(_RockTex, sampler_RockTex), p * 0.85, weights) * _HighlandTint.rgb;
+                    float n1 = Noise2D(i.positionWS.xz * 0.085 + _PathOffset * 0.01);
+                    float n2 = Noise2D(i.positionWS.xz * 0.23 - _PathOffset * 0.017);
+                    float organicNoise = (n1 * 0.65 + n2 * 0.35) - 0.5;
+                    half macroMix = (half)saturate(n1 * 0.55 + 0.15);
 
-                    // Blend rocks onto steeper slopes and higher elevations
-                    float slopeRock = smoothstep(0.86, 0.62, saturate(normalWS.y));
-                    float heightRock = smoothstep(_HighlandHeight - 2.0, _HighlandHeight + 4.5, i.positionWS.y) * 0.72;
+                    half3 groundCol = SampleTerrainTriplanar(TEXTURE2D_ARGS(_SurfaceTex, sampler_SurfaceTex), p, weights, macroMix) * _GroundTint.rgb;
+                    half3 rockSample = SampleTerrainTriplanar(TEXTURE2D_ARGS(_RockTex, sampler_RockTex), p * 0.85, weights, macroMix) * _HighlandTint.rgb;
+
+                    // Smooth organic blend of rocks onto steeper slopes and higher elevations
+                    float slopeMetric = (1.0 - saturate(normalWS.y)) + organicNoise * 0.11;
+                    float slopeRock = smoothstep(0.11, 0.36, slopeMetric);
+                    float heightRock = smoothstep(_HighlandHeight - 2.5, _HighlandHeight + 5.0, i.positionWS.y + organicNoise * 2.2) * 0.76;
                     float rockBlend = saturate(max(slopeRock, heightRock));
 
                     float z = i.positionWS.z;
@@ -146,7 +183,10 @@ Shader "Zachet/Menu Landscape"
                     float pathMask = 1.0 - smoothstep(_RoadHalfWidth - 0.55, _RoadHalfWidth + 1.45, distanceFromPath);
                     // Subtle wheel/foot ruts darken the center slightly while keeping road readable
                     float rut = 1.0 - smoothstep(0.6, 1.8, abs(distanceFromPath - 0.85)) * 0.08;
-                    half3 dirt = SAMPLE_TEXTURE2D(_PathTex, sampler_PathTex, p.xz * 1.25).rgb * _PathTint.rgb * rut;
+                    float2 pathUv = p.xz * 1.25;
+                    half3 dirtFine = SAMPLE_TEXTURE2D(_PathTex, sampler_PathTex, pathUv).rgb;
+                    half3 dirtMacro = SAMPLE_TEXTURE2D(_PathTex, sampler_PathTex, RotateUv(pathUv)).rgb;
+                    half3 dirt = lerp(dirtFine, dirtMacro, macroMix * 0.5h) * _PathTint.rgb * rut;
 
                     // Keep rocks off the roadbed
                     rockBlend *= (1.0 - pathMask);
@@ -155,7 +195,7 @@ Shader "Zachet/Menu Landscape"
                 }
                 else
                 {
-                    albedo *= i.color.rgb;
+                    albedo = SampleTriplanar(TEXTURE2D_ARGS(_SurfaceTex, sampler_SurfaceTex), p, weights) * i.color.rgb;
                 }
 
                 // Trilight ambient
@@ -196,12 +236,15 @@ Shader "Zachet/Menu Landscape"
 
                 half3 lit = albedo * lighting;
 
-                // Sky-matched distance fog with subtle forward sun scattering
+                // Sky-matched per-pixel distance fog aligned with URP FogMode.ExponentialSquared on Lit trees
+                float viewZ = -(mul(UNITY_MATRIX_V, float4(i.positionWS, 1.0)).z);
+                float fogDistance = max(viewZ - _ProjectionParams.y, 0.0);
+                float fogFactor = exp(-pow(fogDistance * _MenuFogDensity, 2.0));
                 float3 viewDir = normalize(i.positionWS - _WorldSpaceCameraPos);
                 float3 sunDir = normalize(_SunDir.xyz + float3(0.0, 0.0001, 0.0));
                 float sunScatter = pow(saturate(dot(viewDir, sunDir)), 4.0);
                 half3 fogCol = lerp(_MenuFogColor.rgb, _MenuFogSunColor.rgb, sunScatter * 0.45);
-                return half4(lerp(fogCol, lit, i.fog), 1.0h);
+                return half4(lerp(fogCol, lit, saturate(fogFactor)), 1.0h);
             }
             ENDHLSL
         }

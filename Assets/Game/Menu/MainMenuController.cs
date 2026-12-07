@@ -61,6 +61,16 @@ namespace Zachet.Menu
                 enabled = false;
                 return;
             }
+            if (!view.landscape.viewCamera && view.mainCamera)
+                view.landscape.viewCamera = view.mainCamera;
+            if (!view.landscape.viewCamera)
+                view.landscape.viewCamera = Camera.main ? Camera.main : FindFirstObjectByType<Camera>();
+            if (!view.landscape.viewCamera)
+            {
+                Debug.LogError("Main menu scene has no Camera. Place a Camera in the scene and assign it in MainMenuView / MenuLandscape.");
+                enabled = false;
+                return;
+            }
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             Time.timeScale = 1;
@@ -204,14 +214,20 @@ namespace Zachet.Menu
         void RefreshSettings()
         {
             resolutions.Clear();
-            resolutions.Add(new Vector2Int(Mathf.Max(640, Screen.width), Mathf.Max(480, Screen.height)));
+            var native = MenuSettings.GetNativeResolution();
+            resolutions.Add(native);
+            var currentWindow = new Vector2Int(Mathf.Max(640, Screen.width), Mathf.Max(480, Screen.height));
+            if (!resolutions.Contains(currentWindow)) resolutions.Add(currentWindow);
             foreach (var resolution in Screen.resolutions)
             {
                 var value = new Vector2Int(resolution.width, resolution.height);
                 if (value.x >= 1024 && value.y >= 576 && !resolutions.Contains(value)) resolutions.Add(value);
             }
-            resolutionIndex = resolutions.IndexOf(new Vector2Int(draft.width, draft.height));
-            if (resolutionIndex < 0) resolutionIndex = 0;
+            var requested = new Vector2Int(Mathf.Max(640, draft.width), Mathf.Max(480, draft.height));
+            if (!resolutions.Contains(requested)) resolutions.Add(requested);
+            resolutions.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
+            resolutionIndex = resolutions.IndexOf(requested);
+            if (resolutionIndex < 0) resolutionIndex = resolutions.Count - 1;
             draft.width = resolutions[resolutionIndex].x;
             draft.height = resolutions[resolutionIndex].y;
             view.masterSlider.SetValueWithoutNotify(draft.master);
@@ -273,9 +289,10 @@ namespace Zachet.Menu
             resolutionIndex = (resolutionIndex + direction + resolutions.Count) % resolutions.Count;
             draft.width = resolutions[resolutionIndex].x;
             draft.height = resolutions[resolutionIndex].y;
+            draft.customDisplay = true;
             RefreshSettingLabels();
         }
-        public void ToggleDisplayMode() { if (draft == null) return; draft.fullscreen = !draft.fullscreen; RefreshSettingLabels(); }
+        public void ToggleDisplayMode() { if (draft == null) return; draft.fullscreen = !draft.fullscreen; draft.customDisplay = true; RefreshSettingLabels(); }
         public void PreviousQuality() => ChangeQuality(-1);
         public void NextQuality() => ChangeQuality(1);
         void ChangeQuality(int direction)
@@ -286,8 +303,15 @@ namespace Zachet.Menu
         }
         public void ResetSettings()
         {
-            draft = new MenuSettings { width = Screen.width, height = Screen.height,
-                fullscreen = Screen.fullScreen, quality = QualitySettings.GetQualityLevel() };
+            var native = MenuSettings.GetNativeResolution();
+            draft = new MenuSettings
+            {
+                width = native.x,
+                height = native.y,
+                fullscreen = true,
+                customDisplay = false,
+                quality = QualitySettings.GetQualityLevel()
+            };
             menuAudio.SetVolumes(draft);
             RefreshSettings();
         }

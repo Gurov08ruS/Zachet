@@ -1,0 +1,993 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Zachet.Menu;
+
+namespace Zachet.Gameplay
+{
+    /// <summary>
+    /// Large randomly generated Boss-Transition landscape (320m x 460m) with towering trees,
+    /// winding expedition road, trunk/rock collision obstacles, skybox/fog atmosphere, and a Boss Threshold Gate.
+    /// </summary>
+    public sealed class GameplayStageLandscape : MonoBehaviour
+    {
+        public static GameplayStageLandscape Instance { get; private set; }
+
+        public const float RoadHalfWidth = 3.8f;
+        public const float RoadShoulderWidth = 2.1f;
+        public const float StartZ = 0f;
+        public const float BossGateZ = 330f;
+        public const float MinX = -156f;
+        public const float MaxX = 156f;
+        public const float MinZ = -44f;
+        public const float MaxZ = 404f;
+        public const float PlayableHalfWidth = 108f;
+
+        public Camera viewCamera;
+        public Light directionalSun;
+
+        public int Seed { get; private set; }
+        public int StageNumber { get; private set; }
+        public BiomeDefinition Biome { get; private set; }
+        public MenuTimeOfDay TimeOfDay { get; private set; }
+        public string TimeOfDayLabel { get; private set; } = "День";
+        public Vector3 StartSpawnPosition => new Vector3(PathX(StartZ), Height(PathX(StartZ), StartZ), StartZ);
+        public Vector3 BossGatePosition => new Vector3(PathX(BossGateZ), Height(PathX(BossGateZ), BossGateZ), BossGateZ);
+
+        struct SolidObstacle
+        {
+            public float x;
+            public float z;
+            public float radius;
+        }
+
+        readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
+        readonly Dictionary<string, Material> materials = new Dictionary<string, Material>();
+        readonly List<Vector3> occupiedZones = new List<Vector3>();
+        readonly List<SolidObstacle> solidObstacles = new List<SolidObstacle>();
+
+        Transform sceneryRoot;
+        Material baseLandscapeMaterial;
+        Material skyboxMaterial;
+        LineRenderer portalRing;
+        Material portalMaterial;
+        System.Random random;
+
+        float offset;
+        float phase;
+        float pathBaseX;
+        float pathAmp1 = 19f;
+        float pathFreq1 = 0.021f;
+        float pathAmp2 = 6.5f;
+        float pathFreq2 = 0.053f;
+
+        Color groundTint = Color.white;
+        Color highlandTint = Color.white;
+        Color pathTint = Color.white;
+        Color horizonFogColor;
+        Color horizonSunGlowColor;
+        float activeFogDensity;
+        Vector3 sunDirection = new Vector3(0.3f, 0.4f, 0.85f);
+        Color ambientSky;
+        Color ambientEquator;
+        Color ambientGround;
+
+        void Awake()
+        {
+            Instance = this;
+        }
+
+        public void Initialize(Shader landscapeShader, Shader customSkyboxShader)
+        {
+            if (!viewCamera)
+                viewCamera = Camera.main ? Camera.main : FindFirstObjectByType<Camera>();
+
+            if (!landscapeShader) landscapeShader = Shader.Find("Zachet/Menu Landscape");
+            baseLandscapeMaterial = new Material(landscapeShader) { name = "Gameplay landscape (runtime)" };
+
+            var skyShader = customSkyboxShader ? customSkyboxShader : Shader.Find("Zachet/Menu Skybox");
+            if (skyShader)
+                skyboxMaterial = new Material(skyShader) { name = "Gameplay skybox (runtime)" };
+
+            if (!directionalSun)
+            {
+                var existingLight = RenderSettings.sun;
+                if (existingLight)
+                {
+                    directionalSun = existingLight;
+                }
+                else
+                {
+                    var lightObj = new GameObject("Directional sun", typeof(Light));
+                    lightObj.transform.SetParent(transform, false);
+                    directionalSun = lightObj.GetComponent<Light>();
+                    directionalSun.type = LightType.Directional;
+                    directionalSun.shadows = LightShadows.Soft;
+                }
+            }
+            RenderSettings.sun = directionalSun;
+        }
+
+        public void GenerateTransition(BiomeDefinition biome, int seed, int stageNumber)
+        {
+            if (sceneryRoot)
+            {
+                sceneryRoot.gameObject.SetActive(false);
+                sceneryRoot.SetParent(null);
+                Destroy(sceneryRoot.gameObject);
+            }
+            foreach (var item in owned) if (item) Destroy(item);
+            owned.Clear();
+            occupiedZones.Clear();
+            solidObstacles.Clear();
+
+            Biome = biome;
+            Seed = seed;
+            StageNumber = stageNumber;
+            random = new System.Random(seed);
+
+            offset = Next(200f, 9000f);
+            phase = Next(0f, Mathf.PI * 2f);
+            pathBaseX = Next(-8f, 8f);
+            pathAmp1 = Next(15f, 24f);
+            pathAmp2 = Next(4.5f, 8.5f);
+
+            sceneryRoot = new GameObject($"Boss transition {stageNumber} — {seed:X8}").transform;
+            sceneryRoot.SetParent(transform, false);
+
+            TimeOfDay = PickTimeOfDay(biome, seed);
+            TimeOfDayLabel = FormatTimeOfDay(TimeOfDay);
+            ApplyAtmosphere(biome);
+
+            // Reserve start sanctuary and boss threshold plaza
+            RegisterZone(PathX(StartZ), StartZ, 11f, blocking: false);
+            RegisterZone(PathX(BossGateZ), BossGateZ, 13f, blocking: false);
+
+            BuildLargeTerrainMesh();
+            BuildBossThresholdGate(PathX(BossGateZ), BossGateZ);
+            PlaceRockOutcrops(biome);
+            PlaceGiantTrees(biome);
+            PlaceGrassAndDetails(biome);
+            BuildSurroundingMountainRange(biome);
+        }
+
+        void Update()
+        {
+            if (viewCamera && RenderSettings.fog)
+            {
+                Vector3 fwd = viewCamera.transform.forward;
+                if (fwd.sqrMagnitude > 0.001f)
+                {
+                    float scatter = Mathf.Pow(Mathf.Clamp01(Vector3.Dot(fwd.normalized, sunDirection)), 4f);
+                    RenderSettings.fogColor = Color.Lerp(horizonFogColor, horizonSunGlowColor, scatter * 0.45f);
+                }
+            }
+
+            if (portalRing && portalRing.enabled)
+            {
+                Vector3 gateCenter = BossGatePosition;
+                float pulse = 1f + Mathf.Sin(Time.time * 3.2f) * 0.06f;
+                int n = portalRing.positionCount;
+                for (int i = 0; i < n; i++)
+                {
+                    float a = i * Mathf.PI * 2f / n;
+                    float r = 4.2f * pulse;
+                    float wx = gateCenter.x + Mathf.Cos(a) * r;
+                    float wz = gateCenter.z + Mathf.Sin(a) * r;
+                    portalRing.SetPosition(i, new Vector3(wx, Height(wx, wz) + 0.16f, wz));
+                }
+            }
+        }
+
+        public float PathX(float z)
+        {
+            return pathBaseX
+                + Mathf.Sin(z * pathFreq1 + phase) * pathAmp1
+                + Mathf.Sin(z * pathFreq2 + phase * 1.7f + 1.1f) * pathAmp2;
+        }
+
+        public float DistanceFromRoad(float x, float z) => Mathf.Abs(x - PathX(z));
+
+        static float SmoothStep01(float edge0, float edge1, float value)
+        {
+            float t = Mathf.Clamp01((value - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
+        public float Height(float x, float z)
+        {
+            if (!Biome) return 0f;
+
+            float macro = Mathf.PerlinNoise(offset + x * Biome.noiseScale * 0.8f, offset + z * Biome.noiseScale * 0.8f);
+            float detail = Mathf.PerlinNoise(offset + 137f + x * 0.075f, offset + 137f + z * 0.075f) * 0.28f;
+            float ridgeNoise = Mathf.PerlinNoise(offset + 511f + x * Biome.noiseScale * 0.6f, offset + 511f + z * Biome.noiseScale * 0.6f);
+            float ridge = 1f - Mathf.Abs(ridgeNoise * 2f - 1f);
+            float rawTerrain = (macro * 0.72f + ridge * 0.28f) * (Biome.relief * 1.15f) + detail * Mathf.Min(Biome.relief * 0.35f, 2.5f);
+
+            float roadCenterX = PathX(z);
+            float roadMacro = Mathf.PerlinNoise(offset + roadCenterX * Biome.noiseScale * 0.42f, offset + z * Biome.noiseScale * 0.42f);
+            float roadElevation = roadMacro * Mathf.Min(Biome.relief * 0.45f, 4.8f) + SmoothStep01(0f, BossGateZ, z) * 3.5f;
+
+            float distToRoad = Mathf.Abs(x - roadCenterX);
+            float roadBlend = SmoothStep01(RoadHalfWidth * 0.9f, RoadHalfWidth + 9.5f, distToRoad);
+            float height = Mathf.Lerp(roadElevation, rawTerrain, roadBlend);
+
+            // Valley walls framing the wide expedition corridor
+            float sideWall = SmoothStep01(PlayableHalfWidth - 18f, MaxX - 6f, Mathf.Abs(x));
+            float startWall = SmoothStep01(-16f, MinZ + 4f, z);
+            float endWall = SmoothStep01(BossGateZ + 22f, MaxZ - 8f, z);
+            float rim = Mathf.Max(sideWall, Mathf.Max(startWall, endWall)) * (Biome.relief * 1.15f + 7f);
+            height += rim * SmoothStep01(RoadHalfWidth + 2f, RoadHalfWidth + 14f, distToRoad);
+
+            // Level start clearing
+            float startDist = Vector2.Distance(new Vector2(x, z), new Vector2(PathX(StartZ), StartZ));
+            float startFlat = 1f - SmoothStep01(5f, 13f, startDist);
+            if (startFlat > 0f)
+            {
+                float startBase = Mathf.PerlinNoise(offset + PathX(StartZ) * Biome.noiseScale * 0.42f, offset + StartZ * Biome.noiseScale * 0.42f)
+                    * Mathf.Min(Biome.relief * 0.45f, 4.8f);
+                height = Mathf.Lerp(height, startBase, startFlat * 0.9f);
+            }
+
+            // Level boss gate arena pad
+            float gateDist = Vector2.Distance(new Vector2(x, z), new Vector2(PathX(BossGateZ), BossGateZ));
+            float gateFlat = 1f - SmoothStep01(8f, 18f, gateDist);
+            if (gateFlat > 0f)
+            {
+                float gateBase = Mathf.PerlinNoise(offset + PathX(BossGateZ) * Biome.noiseScale * 0.42f, offset + BossGateZ * Biome.noiseScale * 0.42f)
+                    * Mathf.Min(Biome.relief * 0.45f, 4.8f) + 3.5f;
+                height = Mathf.Lerp(height, gateBase, gateFlat * 0.9f);
+            }
+
+            return height;
+        }
+
+        public Vector3 ClampToPlayableBounds(Vector3 pos, float radius)
+        {
+            pos.x = Mathf.Clamp(pos.x, -PlayableHalfWidth + radius, PlayableHalfWidth - radius);
+            pos.z = Mathf.Clamp(pos.z, -20f + radius, BossGateZ + 16f - radius);
+            return pos;
+        }
+
+        public Vector3 ResolveTreeAndRockCollisions(Vector3 candidate, Vector3 previous, float unitRadius)
+        {
+            for (int i = 0; i < solidObstacles.Count; i++)
+            {
+                var obs = solidObstacles[i];
+                float minD = obs.radius + unitRadius;
+                float dx = candidate.x - obs.x;
+                float dz = candidate.z - obs.z;
+                float dSq = dx * dx + dz * dz;
+                if (dSq < minD * minD)
+                {
+                    float d = Mathf.Sqrt(dSq);
+                    if (d > 1e-4f)
+                    {
+                        candidate.x = obs.x + (dx / d) * minD;
+                        candidate.z = obs.z + (dz / d) * minD;
+                    }
+                    else
+                    {
+                        candidate.x = previous.x;
+                        candidate.z = previous.z;
+                    }
+                }
+            }
+            return candidate;
+        }
+
+        float Slope(float x, float z)
+        {
+            const float eps = 0.8f;
+            float hx = (Height(x + eps, z) - Height(x - eps, z)) / (2f * eps);
+            float hz = (Height(x, z + eps) - Height(x, z - eps)) / (2f * eps);
+            return Mathf.Sqrt(hx * hx + hz * hz);
+        }
+
+        void BuildLargeTerrainMesh()
+        {
+            const int countX = 195; // 195 * 1.6 = 312m (-156..+156)
+            const int countZ = 280; // 280 * 1.6 = 448m (-44..+404)
+            const float step = 1.6f;
+            const float normalEps = 0.55f;
+
+            int sizeX = countX + 1;
+            int sizeZ = countZ + 1;
+            int vertCount = sizeX * sizeZ;
+
+            var vertices = new Vector3[vertCount];
+            var normals = new Vector3[vertCount];
+            var colors = new Color[vertCount];
+            var indices = new int[countX * countZ * 6];
+
+            for (int z = 0; z < sizeZ; z++)
+            {
+                float pz = MinZ + z * step;
+                for (int x = 0; x < sizeX; x++)
+                {
+                    float px = MinX + x * step;
+                    float py = Height(px, pz);
+                    int idx = z * sizeX + x;
+                    vertices[idx] = new Vector3(px, py, pz);
+
+                    float dhx = Height(px + normalEps, pz) - Height(px - normalEps, pz);
+                    float dhz = Height(px, pz + normalEps) - Height(px, pz - normalEps);
+                    normals[idx] = new Vector3(-dhx, 2f * normalEps, -dhz).normalized;
+
+                    float distToRoad = DistanceFromRoad(px, pz);
+                    float vergeShade = SmoothStep01(RoadHalfWidth, RoadHalfWidth + 1.8f, distToRoad);
+                    float shade = Mathf.Lerp(0.94f, 1.04f, Mathf.Clamp01(py / Mathf.Max(4f, Biome.relief))) * Mathf.Lerp(0.92f, 1f, vergeShade);
+                    colors[idx] = new Color(shade, shade, shade, 1f);
+                }
+            }
+
+            int tri = 0;
+            for (int z = 0; z < countZ; z++)
+            for (int x = 0; x < countX; x++)
+            {
+                int i00 = z * sizeX + x;
+                int i10 = i00 + 1;
+                int i01 = i00 + sizeX;
+                int i11 = i01 + 1;
+
+                float diagA = Mathf.Abs(vertices[i00].y - vertices[i11].y);
+                float diagB = Mathf.Abs(vertices[i10].y - vertices[i01].y);
+                if (diagA <= diagB)
+                {
+                    indices[tri++] = i00; indices[tri++] = i01; indices[tri++] = i11;
+                    indices[tri++] = i00; indices[tri++] = i11; indices[tri++] = i10;
+                }
+                else
+                {
+                    indices[tri++] = i00; indices[tri++] = i01; indices[tri++] = i10;
+                    indices[tri++] = i10; indices[tri++] = i01; indices[tri++] = i11;
+                }
+            }
+
+            var mesh = new Mesh { name = "Boss transition terrain", indexFormat = IndexFormat.UInt32 };
+            mesh.SetVertices(vertices);
+            mesh.SetNormals(normals);
+            mesh.SetColors(colors);
+            mesh.SetTriangles(indices, 0);
+            mesh.RecalculateBounds();
+            owned.Add(mesh);
+
+            var obj = new GameObject("Boss transition terrain", typeof(MeshFilter), typeof(MeshRenderer));
+            obj.transform.SetParent(sceneryRoot, false);
+            obj.GetComponent<MeshFilter>().sharedMesh = mesh;
+            obj.GetComponent<MeshRenderer>().sharedMaterial = GetOrCreateSurfaceMaterial("ground");
+        }
+
+        void BuildBossThresholdGate(float gateX, float gateZ)
+        {
+            var masonryVerts = new List<Vector3>();
+            var masonryColors = new List<Color>();
+            var masonryIndices = new List<int>();
+
+            float roadTangent = Mathf.Atan2(PathX(gateZ + 2.5f) - PathX(gateZ - 2.5f), 5f);
+            Quaternion gateRot = Quaternion.Euler(0f, roadTangent * Mathf.Rad2Deg, 0f);
+            float baseGroundY = Height(gateX, gateZ);
+
+            Color stone = Color.Lerp(Color.white, Color.Lerp(Biome.highland, new Color(0.45f, 0.47f, 0.50f), 0.55f) * 2.1f, 0.68f);
+            Color stoneLight = stone * 1.14f;
+            Color stoneDark = stone * 0.78f;
+
+            Vector3 ToWorld(Vector3 local) => new Vector3(gateX, baseGroundY, gateZ) + gateRot * local;
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float lx = side * 7.4f;
+                Vector3 towerBase = ToWorld(new Vector3(lx, 0f, 0f));
+                float foundationBottom = baseGroundY - 2.8f;
+                float towerTop = baseGroundY + 14.5f;
+                float towerH = towerTop - foundationBottom;
+
+                AddBox(masonryVerts, masonryColors, masonryIndices, new Vector3(towerBase.x, foundationBottom, towerBase.z), gateRot, new Vector3(4.6f, 3.6f, 4.6f), stoneDark);
+                AddBox(masonryVerts, masonryColors, masonryIndices, new Vector3(towerBase.x, foundationBottom, towerBase.z), gateRot, new Vector3(3.8f, towerH, 3.8f), stone);
+                AddBox(masonryVerts, masonryColors, masonryIndices, new Vector3(towerBase.x, towerTop, towerBase.z), gateRot, new Vector3(4.6f, 1.1f, 4.6f), stoneLight);
+
+                RegisterZone(towerBase.x, towerBase.z, 3.6f, blocking: true);
+
+                var brazierLightObj = new GameObject("Boss gate flame", typeof(Light));
+                brazierLightObj.transform.SetParent(sceneryRoot, false);
+                brazierLightObj.transform.position = ToWorld(new Vector3(side * 5.6f, 4.2f, -2.4f));
+                var pt = brazierLightObj.GetComponent<Light>();
+                pt.type = LightType.Point;
+                pt.color = new Color(1f, 0.48f, 0.18f);
+                pt.range = 24f;
+                pt.intensity = 18f;
+            }
+
+            Vector3 archCenter = ToWorld(Vector3.zero);
+            AddBox(masonryVerts, masonryColors, masonryIndices, new Vector3(archCenter.x, baseGroundY + 9.8f, archCenter.z), gateRot, new Vector3(12.2f, 2.6f, 2.8f), stone);
+            AddBox(masonryVerts, masonryColors, masonryIndices, new Vector3(archCenter.x, baseGroundY + 12.4f, archCenter.z), gateRot, new Vector3(5.6f, 1.4f, 3.0f), stoneLight);
+
+            var gateMesh = BuildRawMesh("Boss gate", masonryVerts, masonryColors, masonryIndices);
+            owned.Add(gateMesh);
+            var gateObj = new GameObject("Boss threshold gate", typeof(MeshFilter), typeof(MeshRenderer));
+            gateObj.transform.SetParent(sceneryRoot, false);
+            gateObj.GetComponent<MeshFilter>().sharedMesh = gateMesh;
+            gateObj.GetComponent<MeshRenderer>().sharedMaterial = GetOrCreateSurfaceMaterial("masonry");
+
+            // Glowing threshold portal ring on the ground inside the Boss Gate
+            var ringObj = new GameObject("BossPortalRing");
+            ringObj.transform.SetParent(sceneryRoot, false);
+            ringObj.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            portalRing = ringObj.AddComponent<LineRenderer>();
+            if (!portalMaterial)
+            {
+                var sh = Resources.Load<Shader>("Effects/SelectionRing");
+                if (!sh) sh = Shader.Find("Sprites/Default");
+                portalMaterial = new Material(sh);
+            }
+            portalRing.sharedMaterial = portalMaterial;
+            portalRing.useWorldSpace = true;
+            portalRing.loop = true;
+            portalRing.positionCount = 64;
+            portalRing.widthMultiplier = 0.22f;
+            portalRing.alignment = LineAlignment.TransformZ;
+            portalRing.shadowCastingMode = ShadowCastingMode.Off;
+            portalRing.startColor = portalRing.endColor = new Color(1f, 0.72f, 0.24f, 0.88f);
+            portalRing.enabled = true;
+        }
+
+        void PlaceGiantTrees(BiomeDefinition biome)
+        {
+            var allTrees = Resources.LoadAll<GameObject>("LandscapeModels/Trees/Prefabs");
+            var style = ResolveStyle(biome);
+            var candidates = new List<GameObject>();
+            if (biome.decorationPrefabs != null && biome.decorationPrefabs.Length > 0)
+            {
+                candidates.AddRange(biome.decorationPrefabs);
+            }
+            else
+            {
+                for (int i = 0; i < allTrees.Length; i++)
+                {
+                    var t = allTrees[i];
+                    if (!t) continue;
+                    string n = t.name.ToLowerInvariant();
+                    bool isDire = n.Contains("dire");
+                    bool isPine = n.Contains("pine");
+                    bool isOak = n.Contains("oak");
+                    bool isStump = n.Contains("stump");
+                    bool match = style switch
+                    {
+                        BiomeStyle.EmeraldValley => isOak || isPine,
+                        BiomeStyle.Pinewood => isPine || isOak || isStump,
+                        BiomeStyle.CursedWastes => isDire,
+                        BiomeStyle.AshenHighland => isDire || isPine,
+                        _ => true
+                    };
+                    if (match) candidates.Add(t);
+                }
+                if (candidates.Count == 0) candidates.AddRange(allTrees);
+            }
+
+            if (candidates.Count == 0) return;
+
+            // Large dense forest across the 320m x 440m corridor with towering trees
+            int targetCount = Mathf.RoundToInt(Mathf.Max(140, biome.decorationCount) * 3.4f);
+            int placed = 0;
+            int attempts = 0;
+            int maxAttempts = targetCount * 8;
+
+            while (placed < targetCount && attempts < maxAttempts)
+            {
+                attempts++;
+                float x = Next(-138f, 138f);
+                float z = Next(-30f, 378f);
+
+                float grove = Mathf.PerlinNoise(offset * 0.31f + x * 0.036f, offset * 0.31f + z * 0.036f);
+                if (grove < 0.27f && random.NextDouble() > 0.22f)
+                    continue;
+
+                float baseScale = Next(biome.decorationScale.x, biome.decorationScale.y);
+                // Giant trees (2.8x - 4.5x boost) as requested by user
+                float giantMultiplier = Next(2.85f, 4.55f);
+                float finalScale = baseScale * giantMultiplier;
+                float canopySpacing = 2.6f * baseScale;
+                float trunkCollisionRadius = 0.78f * baseScale;
+
+                if (Slope(x, z) > 0.78f) continue;
+                if (DistanceFromRoad(x, z) < RoadHalfWidth + RoadShoulderWidth + 2.4f + trunkCollisionRadius) continue;
+                if (IsOccupied(x, z, canopySpacing)) continue;
+
+                var prefab = candidates[random.Next(candidates.Count)];
+                if (!prefab) continue;
+
+                placed++;
+                bool isStump = prefab.name.IndexOf("stump", StringComparison.OrdinalIgnoreCase) >= 0;
+                RegisterZone(x, z, canopySpacing, blocking: !isStump, solidRadius: trunkCollisionRadius);
+
+                Vector3 pos = new Vector3(x, Height(x, z) - 0.22f, z);
+                Quaternion rot = Quaternion.Euler(Next(-2.5f, 2.5f), Next(0f, 360f), Next(-2.5f, 2.5f));
+                var inst = Instantiate(prefab, pos, rot, sceneryRoot);
+                inst.transform.localScale *= finalScale;
+            }
+        }
+
+        void PlaceRockOutcrops(BiomeDefinition biome)
+        {
+            var rockVerts = new List<Vector3>();
+            var rockColors = new List<Color>();
+            var rockIndices = new List<int>();
+
+            int targetClusters = Mathf.RoundToInt(Mathf.Max(20, biome.rockClusterCount) * 2.8f);
+            int placed = 0;
+            int attempts = 0;
+            int maxAttempts = targetClusters * 14;
+
+            while (placed < targetClusters && attempts < maxAttempts)
+            {
+                attempts++;
+                float x = Next(-132f, 132f);
+                float z = Next(-24f, 372f);
+                float mainRadius = Next(1.4f, 3.1f);
+
+                if (Slope(x, z) > 1.85f) continue;
+                if (DistanceFromRoad(x, z) < RoadHalfWidth + RoadShoulderWidth + 2.2f + mainRadius) continue;
+                if (IsOccupied(x, z, mainRadius * 1.15f)) continue;
+
+                placed++;
+                RegisterZone(x, z, mainRadius * 1.15f, blocking: true, solidRadius: mainRadius * 0.95f);
+
+                int stones = 1 + random.Next(3);
+                for (int s = 0; s < stones; s++)
+                {
+                    float rx = s == 0 ? x : x + Next(-mainRadius * 1.4f, mainRadius * 1.4f);
+                    float rz = s == 0 ? z : z + Next(-mainRadius * 1.4f, mainRadius * 1.4f);
+                    float r = s == 0 ? mainRadius : mainRadius * Next(0.42f, 0.72f);
+                    if (DistanceFromRoad(rx, rz) < RoadHalfWidth + RoadShoulderWidth + 1.5f + r) continue;
+
+                    float ry = Height(rx, rz);
+                    Vector3 size = new Vector3(r * Next(0.9f, 1.35f), r * Next(0.65f, 1.2f), r * Next(0.9f, 1.35f));
+                    Color col = Color.Lerp(Color.white, Biome.highland * Next(0.85f, 1.18f) * 1.8f, 0.7f);
+                    AddBoulder(rockVerts, rockColors, rockIndices, new Vector3(rx, ry - size.y * 0.28f, rz), size, col, random.Next());
+                }
+            }
+
+            if (rockVerts.Count > 0)
+            {
+                var mesh = BuildRawMesh("Rocks", rockVerts, rockColors, rockIndices);
+                owned.Add(mesh);
+                var obj = new GameObject("Rock outcrops", typeof(MeshFilter), typeof(MeshRenderer));
+                obj.transform.SetParent(sceneryRoot, false);
+                obj.GetComponent<MeshFilter>().sharedMesh = mesh;
+                obj.GetComponent<MeshRenderer>().sharedMaterial = GetOrCreateSurfaceMaterial("rock");
+            }
+        }
+
+        void PlaceGrassAndDetails(BiomeDefinition biome)
+        {
+            var allGrass = Resources.LoadAll<GameObject>("LandscapeModels/Grass/Prefabs");
+            var allDetails = Resources.LoadAll<GameObject>("LandscapeModels/DireDetails/Prefabs");
+
+            if (allGrass.Length > 0 && biome.grassDensity > 0.01f)
+            {
+                int clusters = Mathf.RoundToInt(220 * biome.grassDensity);
+                for (int c = 0; c < clusters; c++)
+                {
+                    float cx = Next(-105f, 105f);
+                    float cz = Next(-20f, 360f);
+                    if (DistanceFromRoad(cx, cz) < RoadHalfWidth + 1.0f || Slope(cx, cz) > 0.52f) continue;
+
+                    int tufts = 2 + random.Next(4);
+                    for (int t = 0; t < tufts; t++)
+                    {
+                        float gx = cx + Next(-2.5f, 2.5f);
+                        float gz = cz + Next(-2.5f, 2.5f);
+                        if (DistanceFromRoad(gx, gz) < RoadHalfWidth + 0.6f) continue;
+                        var prefab = allGrass[random.Next(allGrass.Length)];
+                        if (!prefab) continue;
+                        var inst = Instantiate(prefab, new Vector3(gx, Height(gx, gz) - 0.04f, gz),
+                            Quaternion.Euler(0f, Next(0f, 360f), 0f), sceneryRoot);
+                        inst.transform.localScale *= Next(0.95f, 1.75f);
+                    }
+                }
+            }
+
+            if (allDetails.Length > 0 && biome.debrisDensity > 0.01f)
+            {
+                var style = ResolveStyle(biome);
+                int count = Mathf.RoundToInt(95 * biome.debrisDensity);
+                for (int i = 0; i < count; i++)
+                {
+                    float z = Next(-12f, 355f);
+                    float side = random.Next(2) == 0 ? -1f : 1f;
+                    float x = PathX(z) + side * Next(RoadHalfWidth + RoadShoulderWidth + 1.2f, 16f);
+                    if (Slope(x, z) > 0.65f || IsOccupied(x, z, 0.8f)) continue;
+                    var prefab = allDetails[random.Next(allDetails.Length)];
+                    if (!prefab) continue;
+                    if ((style == BiomeStyle.EmeraldValley || style == BiomeStyle.Pinewood) &&
+                        prefab.name.IndexOf("bone", StringComparison.OrdinalIgnoreCase) >= 0)
+                        continue;
+                    var inst = Instantiate(prefab, new Vector3(x, Height(x, z) - 0.05f, z),
+                        Quaternion.Euler(Next(-4f, 4f), Next(0f, 360f), Next(-4f, 4f)), sceneryRoot);
+                    inst.transform.localScale *= Next(1.0f, 1.65f);
+                }
+            }
+        }
+
+        void BuildSurroundingMountainRange(BiomeDefinition biome)
+        {
+            var verts = new List<Vector3>();
+            var cols = new List<Color>();
+            var tris = new List<int>();
+
+            Color baseColor = Color.Lerp(Color.white, biome.highland * 2.1f, 0.65f);
+            Color summitColor = Color.Lerp(baseColor, biome.peakColor * 1.4f, 0.7f);
+
+            // Far horizon behind Boss Gate
+            for (int i = 0; i < 18; i++)
+            {
+                float x = -180f + i * 21f + Next(-5f, 5f);
+                float z = 415f + Next(-10f, 20f) + Mathf.Abs(x) * 0.1f;
+                AddMountainPeak(verts, cols, tris, new Vector3(x, -6f, z), Next(24f, 38f), Next(36f, 74f), baseColor, summitColor, random.Next());
+            }
+            // Flanking left and right mountain ranges along the 450m corridor
+            for (int side = -1; side <= 1; side += 2)
+            {
+                for (int i = 0; i < 16; i++)
+                {
+                    float z = -35f + i * 29f + Next(-6f, 6f);
+                    float x = side * (162f + Next(-8f, 16f));
+                    AddMountainPeak(verts, cols, tris, new Vector3(x, -5f, z), Next(22f, 34f), Next(28f, 62f), baseColor, summitColor, random.Next());
+                }
+            }
+
+            var mesh = BuildRawMesh("Distant mountains", verts, cols, tris);
+            owned.Add(mesh);
+            var obj = new GameObject("Surrounding peaks", typeof(MeshFilter), typeof(MeshRenderer));
+            obj.transform.SetParent(sceneryRoot, false);
+            obj.GetComponent<MeshFilter>().sharedMesh = mesh;
+            obj.GetComponent<MeshRenderer>().sharedMaterial = GetOrCreateSurfaceMaterial("rock");
+        }
+
+        Material GetOrCreateSurfaceMaterial(string textureName)
+        {
+            if (!materials.TryGetValue(textureName, out var surface))
+            {
+                surface = new Material(baseLandscapeMaterial) { name = "Gameplay " + textureName };
+                var tex = Resources.Load<Texture2D>("Landscape/" + textureName);
+                if (tex) { tex.wrapMode = TextureWrapMode.Repeat; surface.SetTexture("_SurfaceTex", tex); }
+                if (textureName == "ground")
+                {
+                    surface.SetFloat("_IsTerrain", 1f);
+                    var pathTex = Resources.Load<Texture2D>("Landscape/path");
+                    if (pathTex) { pathTex.wrapMode = TextureWrapMode.Repeat; surface.SetTexture("_PathTex", pathTex); }
+                    var rockTex = Resources.Load<Texture2D>("Landscape/rock");
+                    if (rockTex) { rockTex.wrapMode = TextureWrapMode.Repeat; surface.SetTexture("_RockTex", rockTex); }
+                }
+                surface.SetFloat("_TextureScale", 0.16f);
+                materials.Add(textureName, surface);
+            }
+            ApplyShaderProperties(surface);
+            return surface;
+        }
+
+        void ApplyShaderProperties(Material target)
+        {
+            if (!target || !Biome) return;
+            target.SetFloat("_PathPhase", phase);
+            target.SetFloat("_PathOffset", offset);
+            target.SetFloat("_PathBaseX", pathBaseX);
+            target.SetFloat("_PathAmp1", pathAmp1);
+            target.SetFloat("_PathFreq1", pathFreq1);
+            target.SetFloat("_PathAmp2", pathAmp2);
+            target.SetFloat("_PathFreq2", pathFreq2);
+            target.SetFloat("_RoadHalfWidth", RoadHalfWidth);
+            target.SetFloat("_HighlandHeight", Mathf.Max(4.5f, Biome.relief * 0.72f));
+            target.SetColor("_GroundTint", groundTint);
+            target.SetColor("_HighlandTint", highlandTint);
+            target.SetColor("_PathTint", pathTint);
+            target.SetColor("_MenuFogColor", horizonFogColor);
+            target.SetColor("_MenuFogSunColor", horizonSunGlowColor);
+            target.SetFloat("_MenuFogDensity", activeFogDensity);
+            target.SetVector("_SunDir", sunDirection);
+            target.SetColor("_MenuAmbientSky", ambientSky);
+            target.SetColor("_MenuAmbientEquator", ambientEquator);
+            target.SetColor("_MenuAmbientGround", ambientGround);
+        }
+
+        void ApplyAtmosphere(BiomeDefinition biome)
+        {
+            var atmosRng = new System.Random(Seed ^ 0x2F4C19);
+            float jitter = (float)atmosRng.NextDouble();
+
+            float sunPitch, sunYaw, lightIntensity;
+            Color lightColor, zenithColor, horizonColor, groundSkyColor, horizonGlow, cloudColor, cloudShadow;
+            float starIntensity, sunSize, sunGlow, hazeStrength, fogMultiplier, aurora;
+
+            switch (TimeOfDay)
+            {
+                case MenuTimeOfDay.Dawn:
+                    sunPitch = Mathf.Lerp(12f, 19f, jitter);
+                    sunYaw = Mathf.Lerp(26f, 54f, jitter);
+                    lightColor = Color.Lerp(biome.sun, new Color(1f, 0.72f, 0.52f), 0.55f);
+                    lightIntensity = 0.92f;
+                    zenithColor = Color.Lerp(biome.skyZenithDay, new Color(0.14f, 0.19f, 0.36f), 0.6f);
+                    horizonColor = Color.Lerp(biome.fog, biome.dawnDuskHorizon, 0.52f);
+                    groundSkyColor = Color.Lerp(biome.ground, new Color(0.08f, 0.07f, 0.09f), 0.5f);
+                    horizonGlow = Color.Lerp(biome.dawnDuskHorizon, new Color(1f, 0.64f, 0.38f), 0.4f);
+                    cloudColor = Color.Lerp(new Color(1f, 0.82f, 0.70f), biome.sun, 0.35f);
+                    cloudShadow = Color.Lerp(zenithColor, new Color(0.26f, 0.24f, 0.34f), 0.6f);
+                    starIntensity = 0.10f; sunSize = 0.034f; sunGlow = 0.62f; hazeStrength = 0.55f; fogMultiplier = 0.82f;
+                    aurora = biome.auroraIntensity * 0.2f;
+                    break;
+
+                case MenuTimeOfDay.Dusk:
+                    sunPitch = Mathf.Lerp(9f, 16f, jitter);
+                    sunYaw = Mathf.Lerp(-52f, -24f, jitter);
+                    lightColor = Color.Lerp(biome.sun, new Color(1f, 0.56f, 0.28f), 0.65f);
+                    lightIntensity = 0.96f;
+                    zenithColor = Color.Lerp(biome.skyZenithNight, new Color(0.16f, 0.13f, 0.28f), 0.65f);
+                    horizonColor = Color.Lerp(biome.fog, biome.dawnDuskHorizon, 0.65f);
+                    groundSkyColor = Color.Lerp(biome.ground, new Color(0.07f, 0.05f, 0.08f), 0.6f);
+                    horizonGlow = Color.Lerp(biome.dawnDuskHorizon, new Color(1f, 0.44f, 0.18f), 0.55f);
+                    cloudColor = Color.Lerp(new Color(1f, 0.66f, 0.42f), biome.dawnDuskHorizon, 0.4f);
+                    cloudShadow = Color.Lerp(zenithColor, new Color(0.22f, 0.17f, 0.28f), 0.65f);
+                    starIntensity = 0.24f; sunSize = 0.038f; sunGlow = 0.75f; hazeStrength = 0.58f; fogMultiplier = 0.80f;
+                    aurora = biome.auroraIntensity * 0.35f;
+                    break;
+
+                case MenuTimeOfDay.Night:
+                    sunPitch = Mathf.Lerp(28f, 40f, jitter);
+                    sunYaw = Mathf.Lerp(-35f, 35f, jitter);
+                    lightColor = biome.moonColor;
+                    lightIntensity = 0.55f;
+                    zenithColor = biome.skyZenithNight;
+                    horizonColor = Color.Lerp(biome.skyHorizonNight, biome.fog * 0.55f, 0.45f);
+                    groundSkyColor = horizonColor * 0.45f;
+                    horizonGlow = Color.Lerp(horizonColor, biome.moonColor, 0.22f);
+                    cloudColor = Color.Lerp(horizonColor, biome.moonColor, 0.42f);
+                    cloudShadow = zenithColor * 0.85f;
+                    starIntensity = 0.92f; sunSize = 0.020f; sunGlow = 0.15f; hazeStrength = 0.45f; fogMultiplier = 0.82f;
+                    aurora = biome.auroraIntensity;
+                    break;
+
+                default:
+                    sunPitch = Mathf.Lerp(40f, 54f, jitter);
+                    sunYaw = Mathf.Lerp(-38f, 34f, jitter);
+                    lightColor = Color.Lerp(biome.sun, Color.white, 0.45f);
+                    lightIntensity = 1.15f;
+                    zenithColor = biome.skyZenithDay;
+                    horizonColor = Color.Lerp(biome.skyHorizonDay, biome.fog * 1.45f, 0.35f);
+                    groundSkyColor = Color.Lerp(biome.ground, horizonColor, 0.35f);
+                    horizonGlow = Color.Lerp(horizonColor, lightColor, 0.42f);
+                    cloudColor = Color.Lerp(Color.white, lightColor, 0.25f);
+                    cloudShadow = Color.Lerp(horizonColor, zenithColor, 0.45f) * 0.72f;
+                    starIntensity = 0f; sunSize = 0.028f; sunGlow = 0.42f; hazeStrength = 0.38f; fogMultiplier = 0.70f;
+                    aurora = 0f;
+                    break;
+            }
+
+            if (directionalSun)
+            {
+                directionalSun.transform.rotation = Quaternion.Euler(sunPitch, sunYaw, 0f);
+                directionalSun.color = lightColor;
+                directionalSun.intensity = lightIntensity;
+                sunDirection = (-directionalSun.transform.forward).normalized;
+            }
+
+            Vector3 skySunDir = TimeOfDay == MenuTimeOfDay.Night
+                ? Quaternion.Euler(-12f, sunYaw + 140f, 0f) * Vector3.forward
+                : sunDirection;
+            Vector3 moonDir = TimeOfDay == MenuTimeOfDay.Night
+                ? sunDirection
+                : Quaternion.Euler(22f, sunYaw + 150f, 0f) * Vector3.forward;
+
+            horizonFogColor = horizonColor;
+            horizonSunGlowColor = horizonGlow;
+            // Slightly gentler fog density on the huge 450m corridor so distant giant trees remain majestic in haze
+            activeFogDensity = Mathf.Clamp(biome.fogDensity * fogMultiplier, 0.003f, 0.022f);
+
+            groundTint = Color.Lerp(Color.white, biome.ground * 2.8f, 0.62f);
+            highlandTint = Color.Lerp(Color.white, biome.highland * 2.2f, 0.65f);
+            pathTint = biome.pathTint;
+
+            ambientSky = Color.Lerp(zenithColor, horizonColor, 0.45f) * (TimeOfDay == MenuTimeOfDay.Night ? 0.62f : 0.76f);
+            ambientEquator = Color.Lerp(horizonColor, lightColor, 0.22f) * (TimeOfDay == MenuTimeOfDay.Night ? 0.55f : 0.66f);
+            ambientGround = Color.Lerp(biome.ground, groundSkyColor, 0.5f) * (TimeOfDay == MenuTimeOfDay.Night ? 0.50f : 0.60f);
+
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = horizonFogColor;
+            RenderSettings.fogDensity = activeFogDensity;
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = ambientSky;
+            RenderSettings.ambientEquatorColor = ambientEquator;
+            RenderSettings.ambientGroundColor = ambientGround;
+
+            if (biome.skyboxOverride)
+            {
+                RenderSettings.skybox = biome.skyboxOverride;
+                if (viewCamera) viewCamera.clearFlags = CameraClearFlags.Skybox;
+            }
+            else if (skyboxMaterial)
+            {
+                skyboxMaterial.SetColor("_ZenithColor", zenithColor);
+                skyboxMaterial.SetColor("_HorizonColor", horizonColor);
+                skyboxMaterial.SetColor("_GroundColor", groundSkyColor);
+                skyboxMaterial.SetVector("_SunDir", skySunDir);
+                skyboxMaterial.SetColor("_SunColor", TimeOfDay == MenuTimeOfDay.Night ? new Color(0.4f, 0.3f, 0.25f) : lightColor);
+                skyboxMaterial.SetFloat("_SunSize", sunSize);
+                skyboxMaterial.SetFloat("_SunGlow", sunGlow);
+                skyboxMaterial.SetColor("_HorizonGlowColor", horizonGlow);
+                skyboxMaterial.SetFloat("_HorizonGlowPower", TimeOfDay == MenuTimeOfDay.Day ? 2.5f : 3.6f);
+                skyboxMaterial.SetVector("_MoonDir", moonDir);
+                skyboxMaterial.SetColor("_MoonColor", TimeOfDay == MenuTimeOfDay.Night ? biome.moonColor : biome.moonColor * 0.25f);
+                skyboxMaterial.SetFloat("_MoonSize", 0.026f);
+                skyboxMaterial.SetFloat("_StarIntensity", starIntensity);
+                skyboxMaterial.SetColor("_CloudColor", cloudColor);
+                skyboxMaterial.SetColor("_CloudShadowColor", cloudShadow);
+                skyboxMaterial.SetFloat("_CloudCoverage", biome.cloudCoverage);
+                skyboxMaterial.SetFloat("_CloudSpeed", 0.010f);
+                skyboxMaterial.SetColor("_AuroraColor", ResolveStyle(biome) == BiomeStyle.CursedWastes
+                    ? new Color(0.35f, 0.92f, 0.52f)
+                    : new Color(0.22f, 0.78f, 0.72f));
+                skyboxMaterial.SetFloat("_AuroraIntensity", aurora);
+                skyboxMaterial.SetFloat("_HazeStrength", hazeStrength);
+                RenderSettings.skybox = skyboxMaterial;
+                if (viewCamera) viewCamera.clearFlags = CameraClearFlags.Skybox;
+            }
+
+            ApplyShaderProperties(baseLandscapeMaterial);
+            foreach (var mat in materials.Values)
+                ApplyShaderProperties(mat);
+        }
+
+        MenuTimeOfDay PickTimeOfDay(BiomeDefinition biome, int seed)
+        {
+            var rng = new System.Random(seed ^ 0x51A7E29);
+            if (biome.allowedTimes != null && biome.allowedTimes.Length > 0)
+                return biome.allowedTimes[rng.Next(biome.allowedTimes.Length)];
+            var style = ResolveStyle(biome);
+            return style switch
+            {
+                BiomeStyle.CursedWastes => rng.Next(100) < 45 ? MenuTimeOfDay.Night : (rng.Next(2) == 0 ? MenuTimeOfDay.Dusk : MenuTimeOfDay.Dawn),
+                BiomeStyle.EmeraldValley => rng.Next(100) < 45 ? MenuTimeOfDay.Day : (rng.Next(2) == 0 ? MenuTimeOfDay.Dawn : MenuTimeOfDay.Dusk),
+                _ => (MenuTimeOfDay)rng.Next(4)
+            };
+        }
+
+        static string FormatTimeOfDay(MenuTimeOfDay t) => t switch
+        {
+            MenuTimeOfDay.Dawn => "Рассвет",
+            MenuTimeOfDay.Day => "День",
+            MenuTimeOfDay.Dusk => "Закат",
+            MenuTimeOfDay.Night => "Ночь",
+            _ => "День"
+        };
+
+        static BiomeStyle ResolveStyle(BiomeDefinition biome)
+        {
+            if (biome.style != BiomeStyle.Auto) return biome.style;
+            string n = (biome.displayName ?? "").ToLowerInvariant();
+            if (n.Contains("прокл") || n.Contains("пуст") || n.Contains("тьм") || n.Contains("dire")) return BiomeStyle.CursedWastes;
+            if (n.Contains("долин") || n.Contains("изумруд") || n.Contains("лес") || n.Contains("луг")) return BiomeStyle.EmeraldValley;
+            if (n.Contains("пепел") || n.Contains("перевал") || n.Contains("скал") || n.Contains("хреб")) return BiomeStyle.AshenHighland;
+            return BiomeStyle.Pinewood;
+        }
+
+        void RegisterZone(float x, float z, float spacingRadius, bool blocking, float solidRadius = 0f)
+        {
+            occupiedZones.Add(new Vector3(x, z, spacingRadius));
+            if (blocking)
+                solidObstacles.Add(new SolidObstacle { x = x, z = z, radius = solidRadius > 0f ? solidRadius : spacingRadius });
+        }
+
+        bool IsOccupied(float x, float z, float radius)
+        {
+            for (int i = 0; i < occupiedZones.Count; i++)
+            {
+                var zone = occupiedZones[i];
+                float dx = x - zone.x;
+                float dz = z - zone.y;
+                float minD = radius + zone.z;
+                if (dx * dx + dz * dz < minD * minD) return true;
+            }
+            return false;
+        }
+
+        float Next(float min, float max) => min + (float)random.NextDouble() * (max - min);
+
+        static void AddTriangle(List<Vector3> verts, List<Color> cols, List<int> tris, Vector3 a, Vector3 b, Vector3 c, Color ca, Color cb, Color cc)
+        {
+            int n = verts.Count;
+            verts.Add(a); verts.Add(b); verts.Add(c);
+            cols.Add(ca); cols.Add(cb); cols.Add(cc);
+            tris.Add(n); tris.Add(n + 1); tris.Add(n + 2);
+        }
+
+        static void AddBox(List<Vector3> verts, List<Color> cols, List<int> tris, Vector3 bottomCenter, Quaternion rot, Vector3 size, Color color)
+        {
+            Vector3 s = size * 0.5f;
+            var local = new[]
+            {
+                new Vector3(-s.x, 0f, -s.z), new Vector3(s.x, 0f, -s.z),
+                new Vector3(s.x, size.y, -s.z), new Vector3(-s.x, size.y, -s.z),
+                new Vector3(-s.x, 0f, s.z), new Vector3(s.x, 0f, s.z),
+                new Vector3(s.x, size.y, s.z), new Vector3(-s.x, size.y, s.z)
+            };
+            var v = new Vector3[8];
+            for (int i = 0; i < 8; i++) v[i] = bottomCenter + rot * local[i];
+            int[] faces = { 0, 3, 2, 0, 2, 1, 5, 6, 7, 5, 7, 4, 4, 7, 3, 4, 3, 0, 1, 2, 6, 1, 6, 5, 3, 7, 6, 3, 6, 2 };
+            for (int i = 0; i < faces.Length; i += 3)
+                AddTriangle(verts, cols, tris, v[faces[i]], v[faces[i + 1]], v[faces[i + 2]], color, color, color);
+        }
+
+        static void AddBoulder(List<Vector3> verts, List<Color> cols, List<int> tris, Vector3 center, Vector3 size, Color color, int seed)
+        {
+            var rng = new System.Random(seed);
+            const int sides = 7;
+            var low = new Vector3[sides];
+            var mid = new Vector3[sides];
+            Vector3 top = center + new Vector3(((float)rng.NextDouble() - 0.5f) * size.x * 0.35f, size.y * (0.85f + (float)rng.NextDouble() * 0.25f), ((float)rng.NextDouble() - 0.5f) * size.z * 0.35f);
+            for (int i = 0; i < sides; i++)
+            {
+                float a = i * Mathf.PI * 2f / sides + ((float)rng.NextDouble() - 0.5f) * 0.25f;
+                float rl = 0.82f + (float)rng.NextDouble() * 0.36f;
+                float rm = 0.52f + (float)rng.NextDouble() * 0.28f;
+                low[i] = center + Vector3.Scale(new Vector3(Mathf.Cos(a) * rl, 0.08f, Mathf.Sin(a) * rl), size);
+                mid[i] = center + Vector3.Scale(new Vector3(Mathf.Cos(a + 0.2f) * rm, 0.52f + (float)rng.NextDouble() * 0.18f, Mathf.Sin(a + 0.2f) * rm), size);
+            }
+            for (int i = 0; i < sides; i++)
+            {
+                int nx = (i + 1) % sides;
+                Color sh = color * (0.86f + (float)rng.NextDouble() * 0.24f);
+                AddTriangle(verts, cols, tris, low[i], mid[i], low[nx], sh, sh, sh);
+                AddTriangle(verts, cols, tris, low[nx], mid[i], mid[nx], sh * 0.96f, sh * 0.96f, sh * 0.96f);
+                AddTriangle(verts, cols, tris, mid[i], top, mid[nx], sh * 1.05f, sh * 1.05f, sh * 1.05f);
+                AddTriangle(verts, cols, tris, low[nx], center, low[i], sh * 0.7f, sh * 0.7f, sh * 0.7f);
+            }
+        }
+
+        static void AddMountainPeak(List<Vector3> verts, List<Color> cols, List<int> tris, Vector3 p, float radius, float height, Color baseCol, Color topCol, int seed)
+        {
+            var rng = new System.Random(seed);
+            const int sides = 8;
+            var bRing = new Vector3[sides];
+            var mRing = new Vector3[sides];
+            Vector3 apex = p + new Vector3(((float)rng.NextDouble() - 0.5f) * radius * 0.25f, height, ((float)rng.NextDouble() - 0.5f) * radius * 0.25f);
+            Color midCol = Color.Lerp(baseCol, topCol, 0.52f);
+            for (int i = 0; i < sides; i++)
+            {
+                float a = i * Mathf.PI * 2f / sides + ((float)rng.NextDouble() - 0.5f) * 0.18f;
+                float rb = radius * (0.88f + (float)rng.NextDouble() * 0.28f);
+                float rm = radius * (0.44f + (float)rng.NextDouble() * 0.16f);
+                bRing[i] = p + new Vector3(Mathf.Cos(a) * rb, 0f, Mathf.Sin(a) * rb);
+                mRing[i] = p + new Vector3(Mathf.Cos(a + 0.14f) * rm, height * (0.46f + (float)rng.NextDouble() * 0.14f), Mathf.Sin(a + 0.14f) * rm);
+            }
+            for (int i = 0; i < sides; i++)
+            {
+                int nx = (i + 1) % sides;
+                AddTriangle(verts, cols, tris, bRing[i], mRing[i], bRing[nx], baseCol, midCol, baseCol);
+                AddTriangle(verts, cols, tris, bRing[nx], mRing[i], mRing[nx], baseCol, midCol, midCol);
+                AddTriangle(verts, cols, tris, mRing[i], apex, mRing[nx], midCol, topCol, midCol);
+            }
+        }
+
+        static Mesh BuildRawMesh(string label, List<Vector3> verts, List<Color> cols, List<int> tris)
+        {
+            var mesh = new Mesh { name = label, indexFormat = IndexFormat.UInt32 };
+            mesh.SetVertices(verts);
+            mesh.SetColors(cols);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+            foreach (var item in owned) if (item) Destroy(item);
+            foreach (var mat in materials.Values) if (mat) Destroy(mat);
+            if (baseLandscapeMaterial) Destroy(baseLandscapeMaterial);
+            if (skyboxMaterial) Destroy(skyboxMaterial);
+            if (portalMaterial) Destroy(portalMaterial);
+        }
+    }
+}
