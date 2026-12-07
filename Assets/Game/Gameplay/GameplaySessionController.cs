@@ -90,6 +90,25 @@ namespace Zachet.Gameplay
             }
         }
 
+        static GameObject LoadPudgePrefab()
+        {
+            var candidates = Resources.LoadAll<GameObject>("PudgeWars/Characters/Pudge");
+            GameObject fallback = null;
+            if (candidates != null)
+            {
+                for (int i = 0; i < candidates.Length; i++)
+                {
+                    var c = candidates[i];
+                    if (!c || c.name != "Pudge") continue;
+                    var anim = c.GetComponentInChildren<Animator>(true);
+                    if (anim && anim.runtimeAnimatorController)
+                        return c;
+                    if (!fallback) fallback = c;
+                }
+            }
+            return fallback ? fallback : Resources.Load<GameObject>("PudgeWars/Characters/Pudge/Pudge");
+        }
+
         void SpawnPlayerHero()
         {
             HeroDefinition heroDef = RunSelection.Hero;
@@ -99,7 +118,7 @@ namespace Zachet.Gameplay
             var root = new GameObject("Hero — Мясник (Сила)");
             GameObject visualPrefab = (heroDef && heroDef.previewPrefab)
                 ? heroDef.previewPrefab
-                : Resources.Load<GameObject>("PudgeWars/Characters/Pudge/Pudge");
+                : LoadPudgePrefab();
 
             if (visualPrefab)
             {
@@ -116,7 +135,8 @@ namespace Zachet.Gameplay
                 capsule.transform.localPosition = Vector3.up;
             }
 
-            root.AddComponent<HeroAnimation>();
+            var heroAnim = root.AddComponent<HeroAnimation>();
+            heroAnim.RefreshAnimator();
             var unit = root.AddComponent<GameplayUnit>();
             unit.team = UnitTeam.Player;
             unit.primaryAttribute = HeroPrimaryAttribute.Strength;
@@ -307,7 +327,7 @@ namespace Zachet.Gameplay
 
         void SpawnTransitionCreeps(System.Random rng)
         {
-            var creepModelPrefab = Resources.Load<GameObject>("PudgeWars/Characters/Pudge/Pudge");
+            var creepModelPrefab = LoadPudgePrefab();
             float[] packZ = { 26f, 76f, 134f, 196f, 258f, 306f };
             string[] creepTitles = { "Лесной крип", "Болотный бегун", "Гончая искажения", "Мелкий мародёр" };
 
@@ -337,6 +357,7 @@ namespace Zachet.Gameplay
                     }
 
                     var enemyAnim = go.AddComponent<HeroAnimation>();
+                    enemyAnim.RefreshAnimator();
                     enemyAnim.SetRunVariant(2);
                     enemyAnim.PlayAction(HeroAnimation.Spawn, 0.8f, 0.05f, canCancelByMove: true);
 
@@ -378,7 +399,7 @@ namespace Zachet.Gameplay
 
         void SpawnTransitionEnemies(System.Random rng)
         {
-            var enemyModelPrefab = Resources.Load<GameObject>("PudgeWars/Characters/Pudge/Pudge");
+            var enemyModelPrefab = LoadPudgePrefab();
             float[] packZ = { 46f, 102f, 165f, 228f, 290f, 322f };
             string[] titles = { "Осквернённый громила", "Страж тракта", "Пепельный палач", "Хранитель врат" };
 
@@ -409,6 +430,7 @@ namespace Zachet.Gameplay
                     }
 
                     var enemyAnim = go.AddComponent<HeroAnimation>();
+                    enemyAnim.RefreshAnimator();
                     enemyAnim.PlayAction(HeroAnimation.Spawn, 1.2f, 0.05f);
                     var unit = go.AddComponent<GameplayUnit>();
                     unit.unitName = title;
