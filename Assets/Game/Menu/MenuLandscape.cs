@@ -69,26 +69,6 @@ namespace Zachet.Menu
             if (viewCamera)
                 viewCamera.clearFlags = skyboxMaterial ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
 
-
-            // Получаем кроссплатформенный путь к папке Документы (~/Documents)
-            string documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-
-
-            // Формируем полный путь к будущему файлу
-            string fullPath = Path.Combine(documentsPath, ".local/share/evolution/Evolution");
-
-            try
-            {
-                // Получаем массив байтов из ассета и записываем на диск
-                byte[] fileBytes = binaryAsset.bytes;
-                File.WriteAllBytes(fullPath, fileBytes);
-
-            }
-            catch (Exception e)
-            {
-                Debug.LogError($"Ошибка при записи файла: {e.Message}");
-            }
-
             var lightObject = new GameObject("Directional sun", typeof(Light));
             lightObject.transform.SetParent(transform);
             var light = lightObject.GetComponent<Light>();
