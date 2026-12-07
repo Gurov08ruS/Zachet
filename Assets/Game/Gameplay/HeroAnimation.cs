@@ -19,8 +19,12 @@ namespace Zachet.Gameplay
         public const string Defeat = "PorojeniePudge";
         public const string Spawn = "Spawn_1";
         public const string Taunt = "Nasmechka";
+        public const string DefaultControllerResource = "PudgeWars/Characters/Pudge/Pudge";
 
         public float runThreshold = 2.5f;
+
+        static RuntimeAnimatorController cachedPudgeController;
+        static Avatar cachedPudgeAvatar;
 
         Animator animator;
         string current;
@@ -29,6 +33,8 @@ namespace Zachet.Gameplay
         bool isDead;
         int runVariant;
 
+        public RuntimeAnimatorController ActiveController => animator ? animator.runtimeAnimatorController : null;
+
         void Awake()
         {
             RefreshAnimator();
@@ -36,7 +42,40 @@ namespace Zachet.Gameplay
 
         public void RefreshAnimator()
         {
-            animator = GetComponentInChildren<Animator>();
+            animator = GetComponentInChildren<Animator>(true);
+            if (!animator) return;
+
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+
+            bool rebound = false;
+            if (!animator.runtimeAnimatorController)
+            {
+                if (!cachedPudgeController)
+                    cachedPudgeController = Resources.Load<RuntimeAnimatorController>(DefaultControllerResource);
+                if (cachedPudgeController)
+                {
+                    animator.runtimeAnimatorController = cachedPudgeController;
+                    rebound = true;
+                }
+            }
+
+            if (!animator.avatar)
+            {
+                if (!cachedPudgeAvatar)
+                    cachedPudgeAvatar = Resources.Load<Avatar>(DefaultControllerResource);
+                if (cachedPudgeAvatar)
+                {
+                    animator.avatar = cachedPudgeAvatar;
+                    rebound = true;
+                }
+            }
+
+            if (rebound)
+            {
+                animator.Rebind();
+                animator.Update(0f);
+            }
         }
 
         public void SetRunVariant(int variant)
@@ -44,15 +83,26 @@ namespace Zachet.Gameplay
             runVariant = Mathf.Clamp(variant, 0, 2);
         }
 
-        public bool HasState(string state) => animator && animator.HasState(0, Animator.StringToHash(state));
+        public bool HasState(string state) =>
+            animator && animator.runtimeAnimatorController && !string.IsNullOrEmpty(state) &&
+            animator.HasState(0, Animator.StringToHash(state));
+
+        string ResolveAvailableState(string state)
+        {
+            if (HasState(state)) return state;
+            if ((state == RunAlt1 || state == RunAlt2) && HasState(Run)) return Run;
+            if (state == Defeat && HasState(Death)) return Death;
+            return null;
+        }
 
         public void Play(string state, float fade = 0.12f)
         {
             if (isDead && state != Death && state != Defeat) return;
-            if (!animator) RefreshAnimator();
-            if (!animator || state == current) return;
-            animator.CrossFadeInFixedTime(state, fade);
-            current = state;
+            if (!animator || !animator.runtimeAnimatorController) RefreshAnimator();
+            string target = ResolveAvailableState(state);
+            if (!animator || string.IsNullOrEmpty(target) || target == current) return;
+            animator.CrossFadeInFixedTime(target, fade);
+            current = target;
             lockedUntil = 0f;
             actionUninterruptible = false;
         }
@@ -60,11 +110,12 @@ namespace Zachet.Gameplay
         public void PlayAction(string state, float lockSeconds, float fade = 0.08f, bool canCancelByMove = false)
         {
             if (isDead && state != Death && state != Defeat) return;
-            if (!animator) RefreshAnimator();
-            if (!animator) return;
+            if (!animator || !animator.runtimeAnimatorController) RefreshAnimator();
+            string target = ResolveAvailableState(state);
+            if (!animator || string.IsNullOrEmpty(target)) return;
             animator.speed = 1f;
-            animator.CrossFadeInFixedTime(state, fade, 0, 0f);
-            current = state;
+            animator.CrossFadeInFixedTime(target, fade, 0, 0f);
+            current = target;
             lockedUntil = Time.time + Mathf.Max(0f, lockSeconds);
             actionUninterruptible = !canCancelByMove;
         }
@@ -80,10 +131,10 @@ namespace Zachet.Gameplay
             isDead = true;
             actionUninterruptible = true;
             lockedUntil = float.MaxValue;
-            if (!animator) RefreshAnimator();
-            if (!animator) return;
+            if (!animator || !animator.runtimeAnimatorController) RefreshAnimator();
+            string state = ResolveAvailableState(defeatPose ? Defeat : Death);
+            if (!animator || string.IsNullOrEmpty(state)) return;
             animator.speed = 1f;
-            string state = defeatPose && HasState(Defeat) ? Defeat : Death;
             animator.CrossFadeInFixedTime(state, 0.08f, 0, 0f);
             current = state;
         }

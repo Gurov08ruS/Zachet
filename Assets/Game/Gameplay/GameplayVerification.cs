@@ -56,6 +56,8 @@ namespace Zachet.Gameplay
             Check(hero.IsAlive, "Hero alive");
             Check(!Cursor.visible == false && Cursor.lockState == CursorLockMode.None, "Cursor unlocked");
             Check(hero.GetComponentInChildren<Animator>() != null, "Hero has Animator");
+            Check(anim.ActiveController != null, "Hero AnimatorController assigned");
+            Check(anim.ActiveController != null && anim.ActiveController.animationClips.Length >= 10, "PudgeWars animation clips bound");
             foreach (var s in new[]
             {
                 HeroAnimation.Idle, HeroAnimation.Walk, HeroAnimation.Run, HeroAnimation.RunAlt1, HeroAnimation.RunAlt2,
