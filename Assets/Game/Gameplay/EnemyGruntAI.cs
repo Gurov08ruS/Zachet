@@ -42,6 +42,7 @@ namespace Zachet.Gameplay
 
         void Update()
         {
+            if (Time.timeScale == 0f) return;
             if (!self || !self.IsControllable || !motor) return;
 
             if (!target || !target.IsAlive)

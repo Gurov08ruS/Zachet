@@ -17,7 +17,8 @@ namespace Zachet.Gameplay
     [Serializable]
     public sealed class GameSaveData
     {
-        public int version = 2;
+        public const int CurrentSaveVersion = 3;
+        public int version = CurrentSaveVersion;
         public string savedAtUtc;
         public string heroId;
         public int currentStage = 1;
@@ -67,7 +68,7 @@ namespace Zachet.Gameplay
                 string json = File.ReadAllText(target);
                 if (string.IsNullOrWhiteSpace(json)) return false;
                 data = JsonUtility.FromJson<GameSaveData>(json);
-                return data != null && data.currentStage >= 1;
+                return data != null && data.version >= GameSaveData.CurrentSaveVersion && data.currentStage >= 1;
             }
             catch (Exception ex)
             {

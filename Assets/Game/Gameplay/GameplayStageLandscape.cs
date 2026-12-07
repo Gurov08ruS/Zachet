@@ -47,6 +47,7 @@ namespace Zachet.Gameplay
         public int SolidObstacleCount => solidObstacles.Count;
         public int GrassTuftCount { get; private set; }
         public int StreetLightCount { get; private set; }
+        public bool IsBossFortressGateClosed { get; private set; }
         public Vector3 StartSpawnPosition => new Vector3(PathX(StartZ), Height(PathX(StartZ), StartZ), StartZ);
         public Vector3 BossGatePosition => new Vector3(PathX(BossGateZ), Height(PathX(BossGateZ), BossGateZ), BossGateZ);
 
@@ -68,6 +69,10 @@ namespace Zachet.Gameplay
         Material skyboxMaterial;
         LineRenderer portalRing;
         Material portalMaterial;
+        Transform fortressGateTransform;
+        float fortressGateOpenY;
+        float fortressGateClosedY;
+        float fortressEntranceZ;
         System.Random random;
         Vector3 startMerchantPosition;
         Vector3 gateMerchantPosition;
@@ -177,6 +182,8 @@ namespace Zachet.Gameplay
             solidObstacles.Clear();
             GrassTuftCount = 0;
             StreetLightCount = 0;
+            IsBossFortressGateClosed = false;
+            fortressGateTransform = null;
 
             Biome = biome;
             Seed = seed;
@@ -207,7 +214,7 @@ namespace Zachet.Gameplay
                 SpawnMerchantStall(true);
             }
             BuildLargeTerrainMesh();
-            BuildBossThresholdGate(PathX(BossGateZ), BossGateZ);
+            BuildBossFortress(biome, PathX(BossGateZ), BossGateZ);
             PlaceRockOutcrops(biome);
             PlaceGiantTrees(biome);
             PlaceBorderBarricades(biome);
@@ -288,6 +295,14 @@ namespace Zachet.Gameplay
                     float scatter = Mathf.Pow(Mathf.Clamp01(Vector3.Dot(fwd.normalized, sunDirection)), 4f);
                     RenderSettings.fogColor = Color.Lerp(horizonFogColor, horizonSunGlowColor, scatter * 0.45f);
                 }
+            }
+
+            if (fortressGateTransform)
+            {
+                Vector3 gp = fortressGateTransform.position;
+                float targetY = IsBossFortressGateClosed ? fortressGateClosedY : fortressGateOpenY;
+                gp.y = Mathf.MoveTowards(gp.y, targetY, 18f * Time.deltaTime);
+                fortressGateTransform.position = gp;
             }
 
             if (portalRing && portalRing.enabled)
@@ -393,8 +408,22 @@ namespace Zachet.Gameplay
             return pos;
         }
 
+        public void SetBossFortressGateClosed(bool closed)
+        {
+            IsBossFortressGateClosed = closed;
+        }
+
+        public bool IsInsideBossFortress(Vector3 pos)
+        {
+            float cx = PathX(BossGateZ);
+            return pos.z >= BossGateZ - 19.5f && pos.z <= BossGateZ + 20.5f && Mathf.Abs(pos.x - cx) <= 22f;
+        }
+
         public Vector3 ResolveTreeAndRockCollisions(Vector3 candidate, Vector3 previous, float unitRadius)
         {
+            if (IsBossFortressGateClosed && previous.z >= BossGateZ - 20.5f && candidate.z < BossGateZ - 19.6f)
+                candidate.z = BossGateZ - 19.6f;
+
             for (int pass = 0; pass < 2; pass++)
             {
                 for (int i = 0; i < solidObstacles.Count; i++)
@@ -520,56 +549,130 @@ namespace Zachet.Gameplay
             obj.GetComponent<MeshRenderer>().sharedMaterial = GetOrCreateSurfaceMaterial("ground");
         }
 
-        void BuildBossThresholdGate(float gateX, float gateZ)
+        void BuildBossFortress(BiomeDefinition biome, float gateX, float gateZ)
         {
             var masonryVerts = new List<Vector3>();
             var masonryColors = new List<Color>();
             var masonryIndices = new List<int>();
 
-            float roadTangent = Mathf.Atan2(PathX(gateZ + 2.5f) - PathX(gateZ - 2.5f), 5f);
-            Quaternion gateRot = Quaternion.Euler(0f, roadTangent * Mathf.Rad2Deg, 0f);
             float baseGroundY = Height(gateX, gateZ);
+            Color stone = Color.Lerp(new Color(0.24f, 0.27f, 0.34f), biome.highland * 1.4f, 0.45f);
+            Color stoneLight = stone * 1.18f;
+            Color stoneDark = stone * 0.72f;
 
-            Color stone = Color.Lerp(Color.white, Color.Lerp(Biome.highland, new Color(0.45f, 0.47f, 0.50f), 0.55f) * 2.1f, 0.68f);
-            Color stoneLight = stone * 1.14f;
-            Color stoneDark = stone * 0.78f;
+            const float halfW = 24f;
+            const float frontZ = -22f;
+            const float backZ = 18f;
+            fortressEntranceZ = gateZ + frontZ;
 
-            Vector3 ToWorld(Vector3 local) => new Vector3(gateX, baseGroundY, gateZ) + gateRot * local;
+            Vector3 ToWorld(float lx, float ly, float lz) => new Vector3(gateX + lx, baseGroundY + ly, gateZ + lz);
 
-            for (int side = -1; side <= 1; side += 2)
+            void AddWallSegment(float cx, float cz, float wx, float h, float wz, bool registerSolid = true)
             {
-                float lx = side * 7.4f;
-                Vector3 towerBase = ToWorld(new Vector3(lx, 0f, 0f));
-                float foundationBottom = baseGroundY - 2.8f;
-                float towerTop = baseGroundY + 14.5f;
-                float towerH = towerTop - foundationBottom;
-
-                AddBox(masonryVerts, masonryColors, masonryIndices, new Vector3(towerBase.x, foundationBottom, towerBase.z), gateRot, new Vector3(4.6f, 3.6f, 4.6f), stoneDark);
-                AddBox(masonryVerts, masonryColors, masonryIndices, new Vector3(towerBase.x, foundationBottom, towerBase.z), gateRot, new Vector3(3.8f, towerH, 3.8f), stone);
-                AddBox(masonryVerts, masonryColors, masonryIndices, new Vector3(towerBase.x, towerTop, towerBase.z), gateRot, new Vector3(4.6f, 1.1f, 4.6f), stoneLight);
-
-                RegisterZone(towerBase.x, towerBase.z, 3.6f, blocking: true);
-
-                var brazierLightObj = new GameObject("Boss gate flame", typeof(Light));
-                brazierLightObj.transform.SetParent(sceneryRoot, false);
-                brazierLightObj.transform.position = ToWorld(new Vector3(side * 5.6f, 4.2f, -2.4f));
-                var pt = brazierLightObj.GetComponent<Light>();
-                pt.type = LightType.Point;
-                pt.color = new Color(1f, 0.48f, 0.18f);
-                pt.range = 24f;
-                pt.intensity = 18f;
+                Vector3 wp = ToWorld(cx, -3.0f, cz);
+                AddBox(masonryVerts, masonryColors, masonryIndices, wp, Quaternion.identity, new Vector3(wx, h + 3.0f, wz), stone);
+                AddBox(masonryVerts, masonryColors, masonryIndices, ToWorld(cx, h, cz), Quaternion.identity, new Vector3(wx + 0.5f, 0.9f, wz + 0.5f), stoneLight);
+                if (!registerSolid) return;
+                float step = 3.2f;
+                if (wx >= wz)
+                {
+                    for (float sx = -wx * 0.5f + 1.5f; sx <= wx * 0.5f - 1.5f; sx += step)
+                        RegisterZone(gateX + cx + sx, gateZ + cz, 1.8f, blocking: true, solidRadius: 1.75f);
+                }
+                else
+                {
+                    for (float sz = -wz * 0.5f + 1.5f; sz <= wz * 0.5f - 1.5f; sz += step)
+                        RegisterZone(gateX + cx, gateZ + cz + sz, 1.8f, blocking: true, solidRadius: 1.75f);
+                }
             }
 
-            Vector3 archCenter = ToWorld(Vector3.zero);
-            AddBox(masonryVerts, masonryColors, masonryIndices, new Vector3(archCenter.x, baseGroundY + 9.8f, archCenter.z), gateRot, new Vector3(12.2f, 2.6f, 2.8f), stone);
-            AddBox(masonryVerts, masonryColors, masonryIndices, new Vector3(archCenter.x, baseGroundY + 12.4f, archCenter.z), gateRot, new Vector3(5.6f, 1.4f, 3.0f), stoneLight);
+            void AddWatchtower(float tx, float tz, float h, bool withBrazier)
+            {
+                AddBox(masonryVerts, masonryColors, masonryIndices, ToWorld(tx, -3.2f, tz), Quaternion.identity, new Vector3(5.2f, 4.0f, 5.2f), stoneDark);
+                AddBox(masonryVerts, masonryColors, masonryIndices, ToWorld(tx, -3.2f, tz), Quaternion.identity, new Vector3(4.2f, h + 3.2f, 4.2f), stone);
+                AddBox(masonryVerts, masonryColors, masonryIndices, ToWorld(tx, h, tz), Quaternion.identity, new Vector3(5.0f, 1.3f, 5.0f), stoneLight);
+                RegisterZone(gateX + tx, gateZ + tz, 3.0f, blocking: true, solidRadius: 2.8f);
 
-            var gateMesh = BuildRawMesh("Boss gate", masonryVerts, masonryColors, masonryIndices);
+                if (withBrazier)
+                {
+                    var brazierLightObj = new GameObject("FortressFrostFlame", typeof(Light));
+                    brazierLightObj.transform.SetParent(sceneryRoot, false);
+                    brazierLightObj.transform.position = ToWorld(tx, 5.2f, tz);
+                    var pt = brazierLightObj.GetComponent<Light>();
+                    pt.type = LightType.Point;
+                    pt.color = new Color(0.36f, 0.80f, 1.0f);
+                    pt.range = 24f;
+                    pt.intensity = 18f;
+                }
+            }
+
+            // Enclosing fortress walls (with 10m wide front entrance archway at z = frontZ)
+            AddWallSegment(-14.5f, frontZ, 19f, 9.5f, 3.2f);
+            AddWallSegment(14.5f, frontZ, 19f, 9.5f, 3.2f);
+            AddBox(masonryVerts, masonryColors, masonryIndices, ToWorld(0f, 8.8f, frontZ), Quaternion.identity, new Vector3(13f, 2.4f, 3.4f), stoneDark);
+
+            // Side walls
+            float sideLen = backZ - frontZ;
+            float sideMidZ = (frontZ + backZ) * 0.5f;
+            AddWallSegment(-halfW, sideMidZ, 3.2f, 10.5f, sideLen);
+            AddWallSegment(halfW, sideMidZ, 3.2f, 10.5f, sideLen);
+
+            // Back wall behind the portal
+            AddWallSegment(0f, backZ, halfW * 2f + 3.2f, 11.5f, 3.2f);
+
+            // 6 Watchtowers (2 front entrance towers, 2 mid-flank, 2 rear portal towers)
+            AddWatchtower(-6.8f, frontZ, 14.5f, true);
+            AddWatchtower(6.8f, frontZ, 14.5f, true);
+            AddWatchtower(-halfW, frontZ, 16.5f, false);
+            AddWatchtower(halfW, frontZ, 16.5f, false);
+            AddWatchtower(-7.4f, 1.5f, 15.0f, true);
+            AddWatchtower(7.4f, 1.5f, 15.0f, true);
+
+            // Rear portal arch
+            AddBox(masonryVerts, masonryColors, masonryIndices, ToWorld(0f, 10.2f, 1.5f), Quaternion.identity, new Vector3(12.2f, 2.6f, 2.8f), stone);
+            AddBox(masonryVerts, masonryColors, masonryIndices, ToWorld(0f, 12.8f, 1.5f), Quaternion.identity, new Vector3(5.6f, 1.4f, 3.0f), stoneLight);
+
+            var gateMesh = BuildRawMesh("Boss fortress", masonryVerts, masonryColors, masonryIndices);
             owned.Add(gateMesh);
-            var gateObj = new GameObject("Boss threshold gate", typeof(MeshFilter), typeof(MeshRenderer));
+            var gateObj = new GameObject("Boss frost fortress", typeof(MeshFilter), typeof(MeshRenderer));
             gateObj.transform.SetParent(sceneryRoot, false);
             gateObj.GetComponent<MeshFilter>().sharedMesh = gateMesh;
             gateObj.GetComponent<MeshRenderer>().sharedMaterial = GetOrCreateSurfaceMaterial("masonry");
+
+            // Animated closing portcullis gate at front entrance
+            var portcullis = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Destroy(portcullis.GetComponent<Collider>());
+            portcullis.name = "FortressPortcullisGate";
+            portcullis.transform.SetParent(sceneryRoot, false);
+            portcullis.transform.localScale = new Vector3(10.2f, 8.2f, 0.8f);
+            fortressGateClosedY = baseGroundY + 3.8f;
+            fortressGateOpenY = baseGroundY + 13.5f;
+            portcullis.transform.position = new Vector3(gateX, fortressGateOpenY, fortressEntranceZ);
+            var gateMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+            gateMat.SetColor("_BaseColor", new Color(0.18f, 0.24f, 0.34f, 1f));
+            gateMat.SetColor("_EmissionColor", new Color(0.08f, 0.28f, 0.45f, 1f));
+            gateMat.EnableKeyword("_EMISSION");
+            owned.Add(gateMat);
+            portcullis.GetComponent<MeshRenderer>().sharedMaterial = gateMat;
+            fortressGateTransform = portcullis.transform;
+
+            // Decorative Ice Spires around the fortress courtyard
+            var spirePrefab = Resources.Load<GameObject>("Bosses/Lich/IceSpire");
+            if (spirePrefab)
+            {
+                Vector3[] spireOffsets =
+                {
+                    new Vector3(-16f, 0f, -12f), new Vector3(16f, 0f, -12f),
+                    new Vector3(-17f, 0f, 8f), new Vector3(17f, 0f, 8f)
+                };
+                for (int i = 0; i < spireOffsets.Length; i++)
+                {
+                    Vector3 sp = ToWorld(spireOffsets[i].x, 0f, spireOffsets[i].z);
+                    sp.y = Height(sp.x, sp.z);
+                    var inst = Instantiate(spirePrefab, sp, Quaternion.Euler(0f, i * 75f, 0f), sceneryRoot);
+                    inst.transform.localScale = Vector3.one * 2.1f;
+                }
+            }
 
             // Glowing threshold portal ring on the ground inside the Boss Gate
             var ringObj = new GameObject("BossPortalRing");

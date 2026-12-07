@@ -160,6 +160,8 @@ namespace Zachet.Gameplay
             Check(hud.itemSlots[0].icon.preserveAspect && hud.lootRows[0].icon.preserveAspect &&
                   hud.inventorySlots[0].icon.preserveAspect && hud.equipmentSlots[0].icon.preserveAspect,
                 "All slot icons preserveAspect");
+            Check(hud.hpBarFill.sprite != null && hud.manaBarFill.sprite != null && hud.bossHpFill.sprite != null,
+                "Filled UI bars have WhiteFill sprite");
             Check(loadout.items.All(it => it == null || !it.hasItem), "Hero starts with 0 items in quickbar");
             Check(loadout.equipment.All(eq => eq == null || !eq.hasItem), "Hero starts with 0 armor equipped");
             Check(session.stageLandscape.GrassTuftCount >= 1500, $"Dense grass spawned ({session.stageLandscape.GrassTuftCount} tufts)");
@@ -250,6 +252,15 @@ namespace Zachet.Gameplay
                     bool hasRedCritPopup = hud.damagePopups.Any(p => p.root && p.root.gameObject.activeSelf && p.critLightningIcon.enabled &&
                         p.valueLabel.color.r > 0.8f && p.valueLabel.color.g < 0.35f);
                     Check(hasRedCritPopup, "Critical hit shows red damage popup with lightning icon");
+
+                    if (enemy.IsAlive)
+                    {
+                        session.commandController.SelectUnit(enemy);
+                        yield return null;
+                        Check(hud.hpBarFill.fillAmount < 0.99f && hud.hpBarFill.fillAmount > 0f,
+                            $"Selected damaged enemy HP bar reflects damage ({hud.hpBarFill.fillAmount:0.00})");
+                        session.commandController.SelectOwnHero();
+                    }
                 }
 
                 // Finish enemy off to test CorpseLootContainer + white sparkles
@@ -319,21 +330,34 @@ namespace Zachet.Gameplay
 
             yield return VerifyShop(session, loadout);
 
-            // Big Lich Boss check + defeat Lich to unlock Boss Gate
+            // Big Lich Boss check: textured + animated + fortress gate closes + 10-bounce Chain Frost + defeat opens gate
             var boss = session.ActiveBoss;
-            Check(boss != null && boss.IsAlive && boss.isBoss && boss.GetComponent<LichBossAI>() != null, "Big Lich Boss spawned at Boss Arena");
+            var lichAi = boss ? boss.GetComponent<LichBossAI>() : null;
+            Check(boss != null && boss.IsAlive && boss.isBoss && lichAi != null, "Big Lich Boss spawned at Boss Arena");
             if (boss)
             {
+                var lichAnim = boss.GetComponentInChildren<Animator>(true);
+                var lichRenderers = boss.GetComponentsInChildren<Renderer>(true);
+                Check(lichAnim != null && lichAnim.runtimeAnimatorController != null && lichAnim.runtimeAnimatorController.animationClips.Length >= 5,
+                    "Lich Boss has AnimatorController with animations");
+                Check(lichRenderers.Any(r => r.sharedMaterial && r.sharedMaterial.GetTexture("_BaseMap") != null),
+                    "Lich Boss has textured materials");
+
                 hero.transform.position = boss.transform.position - Vector3.forward * 8f;
                 session.thirdPersonCamera.SnapToTarget();
                 yield return null;
                 Check(hud.bossBarPanel != null && hud.bossBarPanel.activeSelf, "Boss HP bar visible near Lich Boss");
-                boss.TakeDamage(new DamageInfo(140f, DamageType.Physical, hero, "Крит", canBeEvaded: false, isCrit: true));
-                yield return null;
+                Check(session.stageLandscape.IsBossFortressGateClosed, "Boss Fortress gate slams closed when hero enters");
+                lichAi.CastChainFrostNow();
+                Check(lichAi.IsChainFrostActive && lichAi.ChainFrostBouncesRemaining == 10, "Lich Chain Frost launched with 10 bounces");
+                boss.TakeDamage(new DamageInfo(260f, DamageType.Physical, hero, "Крит", canBeEvaded: false, isCrit: true));
+                yield return new WaitForSeconds(0.15f);
+                Check(hud.bossHpFill.fillAmount < 0.95f, $"Boss HP bar drains on damage ({hud.bossHpFill.fillAmount:0.00})");
                 yield return Capture("11-lich-boss");
                 boss.TakeDamage(new DamageInfo(boss.CurrentHealth + 100f, DamageType.Pure, hero, "BossFinisher"));
                 yield return null;
                 Check(!boss.IsAlive && boss.GetComponent<CorpseLootContainer>() != null, "Defeating Lich Boss creates boss corpse loot");
+                Check(!session.stageLandscape.IsBossFortressGateClosed, "Boss Fortress gate reopens after Lich defeat");
             }
 
             // Continue from the gate's shop screen using its serialized button.

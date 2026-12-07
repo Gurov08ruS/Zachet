@@ -643,7 +643,7 @@ namespace Zachet.Gameplay
             unit.baseAttackDamage = 28f + CurrentStage * 4f;
             unit.baseAttackSpeed = 90f;
             unit.baseAttackTime = 1.75f;
-            unit.attackRange = 3.6f;
+            unit.attackRange = 13.5f;
             unit.goldRewardMin = 120;
             unit.goldRewardMax = 180;
             unit.junkDropChance = 1f;
@@ -859,6 +859,22 @@ namespace Zachet.Gameplay
 
             if (IsInventoryOpen)
                 RefreshInventoryWindow();
+
+            // Auto-close Boss Fortress gate when hero enters while Lich Boss is alive; reopen when Lich dies
+            if (stageLandscape && PlayerHero && PlayerHero.IsAlive)
+            {
+                bool bossAlive = ActiveBoss && ActiveBoss.IsAlive;
+                if (bossAlive && !stageLandscape.IsBossFortressGateClosed &&
+                    stageLandscape.IsInsideBossFortress(PlayerHero.transform.position))
+                {
+                    stageLandscape.SetBossFortressGateClosed(true);
+                    SetCombatLog("Врата крепости захлопнулись! Победите Короля-Лича!", "#66D2FF");
+                }
+                else if (!bossAlive && stageLandscape.IsBossFortressGateClosed)
+                {
+                    stageLandscape.SetBossFortressGateClosed(false);
+                }
+            }
 
             UpdateHoveredHudSlot();
 

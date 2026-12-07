@@ -1,7 +1,9 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using TMPro;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.Events;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -52,6 +54,7 @@ namespace Zachet.Menu.Editor
             var btnHover = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "ButtonHover.png");
             var btnPressed = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "ButtonPressed.png");
             var ctrlNormal = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "ControlNormal.png");
+            var whiteFill = AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "WhiteFill.png");
             var slotBackdrop = EnsureUiArtSprite("SlotBackdrop", MenuArt.SlotBackdrop);
             var slotBorder = EnsureUiArtSprite("SlotFrameBorder", MenuArt.SlotFrameBorder);
 
@@ -154,9 +157,9 @@ namespace Zachet.Menu.Editor
                 new Vector2(126f, -40f), new Vector2(284f, 22f), bodyFont, 11.5f, Muted, TextAlignmentOptions.Left);
 
             BuildVitalBar(unitPanel, "HP Bar", -70f, new Color(0.18f, 0.68f, 0.24f, 1f), "1228 / 1228", "+5.9/с",
-                bodyFont, out hud.hpBarFill, out hud.hpValueLabel, out hud.hpRegenLabel);
+                bodyFont, whiteFill, out hud.hpBarFill, out hud.hpValueLabel, out hud.hpRegenLabel);
             BuildVitalBar(unitPanel, "Mana Bar", -101f, new Color(0.18f, 0.44f, 0.88f, 1f), "640 / 640", "+2.5/с",
-                bodyFont, out hud.manaBarFill, out hud.manaValueLabel, out hud.manaRegenLabel);
+                bodyFont, whiteFill, out hud.manaBarFill, out hud.manaValueLabel, out hud.manaRegenLabel);
 
             // Bottom Action Bar: Attack -> Actives -> Passives -> 7 Items -> Bag
             var actionPanel = MakePanel(root, "Action Bar", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
@@ -169,7 +172,7 @@ namespace Zachet.Menu.Editor
             MakeLabel(actionPanel, "Hdr Bag", "СУМКА", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(916f, -10f), new Vector2(74f, 18f), bodyFont, 12f, Gold, TextAlignmentOptions.Center);
 
             hud.attackCommandSlot = BuildActionSlot(actionPanel, "Attack Command", 16f, -34f, 66f, "F",
-                AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "attack_cmd.png"), slotBackdrop, slotBorder, bodyFont, session.OnAttackCommandClicked);
+                AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "attack_cmd.png"), slotBackdrop, slotBorder, whiteFill, bodyFont, session.OnAttackCommandClicked);
 
             hud.abilitySlots = new ActionSlotView[4];
             UnityAction[] abCallbacks = { session.OnAbility0Clicked, session.OnAbility1Clicked, session.OnAbility2Clicked, session.OnAbility3Clicked };
@@ -179,7 +182,7 @@ namespace Zachet.Menu.Editor
             for (int i = 0; i < 4; i++)
             {
                 hud.abilitySlots[i] = BuildActionSlot(actionPanel, "Ability " + i, abX[i], -34f, 66f, abKeys[i],
-                    AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + abIcons[i]), slotBackdrop, slotBorder, bodyFont, abCallbacks[i]);
+                    AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + abIcons[i]), slotBackdrop, slotBorder, whiteFill, bodyFont, abCallbacks[i]);
             }
 
             hud.itemSlots = new ActionSlotView[7];
@@ -188,11 +191,11 @@ namespace Zachet.Menu.Editor
             for (int i = 0; i < 7; i++)
             {
                 hud.itemSlots[i] = BuildActionSlot(actionPanel, "Item " + i, 402f + i * 72f, -34f, 66f, itKeys[i],
-                    null, slotBackdrop, slotBorder, bodyFont, itCallbacks[i]);
+                    null, slotBackdrop, slotBorder, whiteFill, bodyFont, itCallbacks[i]);
             }
 
             var bagSlot = BuildActionSlot(actionPanel, "Bag Pouch", 916f, -34f, 74f, "B",
-                AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "bag_pouch.png"), slotBackdrop, slotBorder, bodyFont, session.OnBagToggleClicked);
+                AssetDatabase.LoadAssetAtPath<Sprite>(IconsPath + "bag_pouch.png"), slotBackdrop, slotBorder, whiteFill, bodyFont, session.OnBagToggleClicked);
             hud.bagButton = bagSlot.button;
             hud.bagBorderImage = bagSlot.borderImage;
             hud.bagIconImage = bagSlot.icon;
@@ -202,7 +205,7 @@ namespace Zachet.Menu.Editor
 
             AuthorLootWindow(root, session, bodyFont, slotBackdrop, slotBorder, ctrlNormal);
             AuthorInventoryWindow(root, session, bodyFont, slotBackdrop, slotBorder);
-            AuthorBossBarAndDamagePopups(root, hud, bodyFont, panelSprite);
+            AuthorBossBarAndDamagePopups(root, hud, bodyFont, panelSprite, whiteFill);
             AuthorShop(root, session, bodyFont, ctrlNormal);
 
             EditorSceneManager.SaveScene(scene, GameplayScenePath);
@@ -294,7 +297,7 @@ namespace Zachet.Menu.Editor
         }
 
         static void BuildVitalBar(RectTransform parent, string name, float y, Color fillColor, string valText, string regText,
-            TMP_FontAsset font, out Image fillImg, out TMP_Text valLbl, out TMP_Text regLbl)
+            TMP_FontAsset font, Sprite whiteFill, out Image fillImg, out TMP_Text valLbl, out TMP_Text regLbl)
         {
             var bg = MakeImage(parent, name, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(126f, y), new Vector2(278f, 24f),
                 null, new Color(0.04f, 0.04f, 0.05f, 0.94f), false);
@@ -306,6 +309,7 @@ namespace Zachet.Menu.Editor
             frt.offsetMin = new Vector2(2f, 2f);
             frt.offsetMax = new Vector2(-2f, -2f);
             fillImg = fillGo.GetComponent<Image>();
+            fillImg.sprite = whiteFill;
             fillImg.color = fillColor;
             fillImg.type = Image.Type.Filled;
             fillImg.fillMethod = Image.FillMethod.Horizontal;
@@ -320,7 +324,7 @@ namespace Zachet.Menu.Editor
         }
 
         static ActionSlotView BuildActionSlot(RectTransform parent, string name, float x, float y, float size, string keyText,
-            Sprite iconSprite, Sprite backdropSprite, Sprite borderSprite, TMP_FontAsset font, UnityAction onClick)
+            Sprite iconSprite, Sprite backdropSprite, Sprite borderSprite, Sprite whiteFill, TMP_FontAsset font, UnityAction onClick)
         {
             var slot = new ActionSlotView();
             var frame = MakeImage(parent, name, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, y), new Vector2(size, size),
@@ -344,7 +348,7 @@ namespace Zachet.Menu.Editor
             slot.icon.preserveAspect = true;
 
             var cd = MakeImage(frame.rectTransform, "Cooldown", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                Vector2.zero, new Vector2(size - 10f, size - 10f), null, new Color(0f, 0f, 0f, 0.74f), false);
+                Vector2.zero, new Vector2(size - 10f, size - 10f), whiteFill, new Color(0f, 0f, 0f, 0.74f), false);
             cd.type = Image.Type.Filled;
             cd.fillMethod = Image.FillMethod.Vertical;
             cd.fillOrigin = 1;
@@ -607,7 +611,7 @@ namespace Zachet.Menu.Editor
             panel.SetActive(false);
         }
 
-        static void AuthorBossBarAndDamagePopups(RectTransform canvas, GameplayHudView hud, TMP_FontAsset font, Sprite panelSprite)
+        static void AuthorBossBarAndDamagePopups(RectTransform canvas, GameplayHudView hud, TMP_FontAsset font, Sprite panelSprite, Sprite whiteFill)
         {
             // Top-center Boss Health Bar
             var bossPanel = MakePanel(canvas, "Boss Bar Panel", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
@@ -626,6 +630,7 @@ namespace Zachet.Menu.Editor
             frt.offsetMin = new Vector2(2f, 2f);
             frt.offsetMax = new Vector2(-2f, -2f);
             hud.bossHpFill = fillGo.GetComponent<Image>();
+            hud.bossHpFill.sprite = whiteFill;
             hud.bossHpFill.color = new Color(0.22f, 0.68f, 0.95f, 1f);
             hud.bossHpFill.type = Image.Type.Filled;
             hud.bossHpFill.fillMethod = Image.FillMethod.Horizontal;
@@ -673,14 +678,36 @@ namespace Zachet.Menu.Editor
 
         static void EnsureLichBossPrefab()
         {
-            const string lichFolder = "Assets/Game/Resources/Bosses/Lich";
-            const string fbxPath = lichFolder + "/LichBoss.fbx";
-            const string prefabPath = lichFolder + "/LichBoss.prefab";
-            const string matsFolder = lichFolder + "/Materials";
-            const string texFolder = lichFolder + "/Textures";
+            const string artFolder = "Assets/Game/Art/Bosses/Lich";
+            const string lichResFolder = "Assets/Game/Resources/Bosses/Lich";
+            const string fbxPath = artFolder + "/LichBoss.fbx";
+            const string spireFbxPath = artFolder + "/IceSpire.fbx";
+            const string prefabPath = lichResFolder + "/LichBoss.prefab";
+            const string spirePrefabPath = lichResFolder + "/IceSpire.prefab";
+            const string controllerPath = lichResFolder + "/Lich.controller";
+            const string matsFolder = lichResFolder + "/Materials";
+            const string texFolder = lichResFolder + "/Textures";
             if (!File.Exists(fbxPath)) return;
 
-            AssetDatabase.ImportAsset(fbxPath, ImportAssetOptions.ForceSynchronousImport);
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+            var fbxImporter = AssetImporter.GetAtPath(fbxPath) as ModelImporter;
+            if (fbxImporter)
+            {
+                bool reimport = false;
+                if (fbxImporter.animationType != ModelImporterAnimationType.Generic)
+                {
+                    fbxImporter.animationType = ModelImporterAnimationType.Generic;
+                    reimport = true;
+                }
+                if (!fbxImporter.bakeAxisConversion)
+                {
+                    fbxImporter.bakeAxisConversion = true;
+                    reimport = true;
+                }
+                if (reimport) fbxImporter.SaveAndReimport();
+            }
+
             var fbxModel = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
             if (!fbxModel) return;
 
@@ -716,7 +743,8 @@ namespace Zachet.Menu.Editor
                     mat.EnableKeyword("_NORMALMAP");
                 }
                 mat.SetColor("_BaseColor", Color.white);
-                mat.SetColor("_EmissionColor", new Color(0.08f, 0.24f, 0.36f, 1f));
+                mat.SetFloat("_Smoothness", 0.25f);
+                mat.SetColor("_EmissionColor", new Color(0.03f, 0.10f, 0.18f, 1f));
                 mat.EnableKeyword("_EMISSION");
                 EditorUtility.SetDirty(mat);
                 return mat;
@@ -727,6 +755,50 @@ namespace Zachet.Menu.Editor
             var hornMat = BuildPartMat("lich_horns", "lich_horn");
             var bracerMat = BuildPartMat("lich_bracer", "lich_bracer");
             var neckMat = BuildPartMat("lich_neck_rock", "lich_neck_rock");
+            var spireMat = BuildPartMat("ice_spire", "ice_spire");
+
+            // Build Lich AnimatorController from all AnimationClips in LichBoss.fbx
+            var clips = AssetDatabase.LoadAllAssetsAtPath(fbxPath)
+                .OfType<AnimationClip>()
+                .Where(c => !c.name.StartsWith("__preview__"))
+                .OrderBy(c => c.name)
+                .ToList();
+
+            AnimatorController controller = null;
+            if (clips.Count > 0)
+            {
+                if (File.Exists(controllerPath)) AssetDatabase.DeleteAsset(controllerPath);
+                controller = AnimatorController.CreateAnimatorControllerAtPath(controllerPath);
+                var sm = controller.layers[0].stateMachine;
+                AnimatorState defaultIdle = null;
+                var seenStates = new HashSet<string>();
+                for (int i = 0; i < clips.Count; i++)
+                {
+                    var clip = clips[i];
+                    string shortName = clip.name.Contains("|")
+                        ? clip.name.Substring(clip.name.LastIndexOf('|') + 1)
+                        : clip.name;
+                    shortName = shortName.Replace("/", "_").Replace(".", "_");
+                    if (!seenStates.Add(shortName)) continue;
+
+                    string lower = shortName.ToLowerInvariant();
+                    if (lower.Contains("idle") || lower.Contains("run"))
+                    {
+                        var settings = AnimationUtility.GetAnimationClipSettings(clip);
+                        settings.loopTime = true;
+                        AnimationUtility.SetAnimationClipSettings(clip, settings);
+                    }
+                    var st = sm.AddState(shortName, new Vector3(300f + (i % 4) * 220f, (i / 4) * 60f, 0f));
+                    st.motion = clip;
+                    if (defaultIdle == null && lower.Contains("idle"))
+                        defaultIdle = st;
+                }
+                if (defaultIdle != null) sm.defaultState = defaultIdle;
+                EditorUtility.SetDirty(controller);
+                AssetDatabase.SaveAssets();
+            }
+
+            var fbxAvatar = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Avatar>().FirstOrDefault();
 
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(fbxModel);
             try
@@ -740,13 +812,40 @@ namespace Zachet.Menu.Editor
                     else if (n.Contains("neck")) mr.sharedMaterial = neckMat;
                     else mr.sharedMaterial = baseMat;
                 }
+                var anim = instance.GetComponentInChildren<Animator>(true);
+                if (!anim) anim = instance.AddComponent<Animator>();
+                if (controller) anim.runtimeAnimatorController = controller;
+                if (fbxAvatar) anim.avatar = fbxAvatar;
+                anim.applyRootMotion = false;
+                anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+
                 PrefabUtility.SaveAsPrefabAsset(instance, prefabPath);
-                AssetDatabase.SaveAssets();
             }
             finally
             {
                 Object.DestroyImmediate(instance);
             }
+
+            if (File.Exists(spireFbxPath))
+            {
+                var spireModel = AssetDatabase.LoadAssetAtPath<GameObject>(spireFbxPath);
+                if (spireModel)
+                {
+                    var spInst = (GameObject)PrefabUtility.InstantiatePrefab(spireModel);
+                    try
+                    {
+                        foreach (var mr in spInst.GetComponentsInChildren<Renderer>(true))
+                            mr.sharedMaterial = spireMat;
+                        PrefabUtility.SaveAsPrefabAsset(spInst, spirePrefabPath);
+                    }
+                    finally
+                    {
+                        Object.DestroyImmediate(spInst);
+                    }
+                }
+            }
+
+            AssetDatabase.SaveAssets();
         }
 
         [MenuItem("Zachet/Add shop to gameplay scene")]

@@ -159,7 +159,7 @@ namespace Zachet.Gameplay
 
         void Update()
         {
-            if (collected) return;
+            if (collected || Time.timeScale == 0f) return;
 
             if (hopElapsed < HopDuration)
             {
